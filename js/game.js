@@ -57,8 +57,8 @@ const LEVEL_2_BARRIER_TEMPLATES = [
     endY: 0.67,
     halfWidth: 0.022,
     halfHeight: 0.066,
-    cycleSeconds: 6.2,
-    phaseOffset: 0
+    cycleSeconds: 8.0,
+    phaseOffset: 0.78
   },
   {
     id: "barrier-west",
@@ -68,8 +68,8 @@ const LEVEL_2_BARRIER_TEMPLATES = [
     endY: 0.45,
     halfWidth: 0.052,
     halfHeight: 0.022,
-    cycleSeconds: 5.4,
-    phaseOffset: 0.1
+    cycleSeconds: 7.4,
+    phaseOffset: 0.8
   },
   {
     id: "barrier-east",
@@ -79,8 +79,8 @@ const LEVEL_2_BARRIER_TEMPLATES = [
     endY: 0.45,
     halfWidth: 0.052,
     halfHeight: 0.022,
-    cycleSeconds: 5.4,
-    phaseOffset: 0.35
+    cycleSeconds: 7.4,
+    phaseOffset: 0.76
   }
 ];
 
@@ -147,6 +147,11 @@ const gameState = {
     invulnTimer: 0
   },
   barriers: [],
+  barrierImpact: {
+    timer: 0,
+    x: 0.5,
+    y: 0.5
+  },
   solenoids: SOLENOID_INITIAL_COMPONENTS.map((component) => ({
     ...component,
     engaged: false,
@@ -1984,6 +1989,20 @@ function drawPlayer(time) {
 
   context.restore();
 
+  // Recovery shield ring while temporarily invulnerable after barrier impact
+  if (player.invulnTimer > 0) {
+    const recoveryAlpha = Math.min(0.75, player.invulnTimer / 1.35) * (0.55 + 0.45 * Math.sin(time * 16));
+    context.save();
+    context.strokeStyle = `rgba(255, 168, 136, ${recoveryAlpha})`;
+    context.lineWidth = Math.max(1.5, viewWidth * 0.0022);
+    context.setLineDash([Math.max(4, viewWidth * 0.006), Math.max(5, viewWidth * 0.007)]);
+    context.beginPath();
+    context.ellipse(px, py, w * 1.28, h * 1.48, 0, 0, Math.PI * 2);
+    context.stroke();
+    context.setLineDash([]);
+    context.restore();
+  }
+
   // Brief search ping when player presses interact out of range
   if (gameState.interaction.searchPingTimer > 0) {
     const progress = 1 - gameState.interaction.searchPingTimer / 0.38;
@@ -2508,11 +2527,14 @@ function loadLevel(levelNumber, options = {}) {
       calcified: false,
       calcifyBlend: 0,
       aboutToMove: false,
+      warningProgress: 0,
+      warningSecondsLeft: 0,
       moveDirX: 0,
       moveDirY: 0,
       hitFlashTimer: 0
     }))
     : [];
+  gameState.barrierImpact.timer = 0;
 
   for (const coil of gameState.solenoids) {
     coil.engaged = false;
@@ -3868,18 +3890,26 @@ function evaluateBarrierMotion(barrier, elapsed) {
   const ux = dx / len;
   const uy = dy / len;
 
-  if (progress < 0.36) {
-    const t = 0.5 - 0.5 * Math.cos(Math.PI * (progress / 0.36));
-    return { t, calcified: false, aboutToMove: false, dirX: ux, dirY: uy };
+  if (progress < 0.24) {
+    const t = 0.5 - 0.5 * Math.cos(Math.PI * (progress / 0.24));
+    return { t, calcified: false, aboutToMove: false, warningProgress: 0, warningSecondsLeft: 0, dirX: ux, dirY: uy };
   }
   if (progress < 0.5) {
-    return { t: 1, calcified: true, aboutToMove: progress > 0.41, dirX: -ux, dirY: -uy };
+    const warnStart = 0.31;
+    const aboutToMove = progress >= warnStart;
+    const warningProgress = aboutToMove ? Math.min(1, (progress - warnStart) / (0.5 - warnStart)) : 0;
+    const warningSecondsLeft = aboutToMove ? Math.max(0, (0.5 - progress) * barrier.cycleSeconds) : 0;
+    return { t: 1, calcified: true, aboutToMove, warningProgress, warningSecondsLeft, dirX: -ux, dirY: -uy };
   }
-  if (progress < 0.86) {
-    const t = 1 - (0.5 - 0.5 * Math.cos(Math.PI * ((progress - 0.5) / 0.36)));
-    return { t, calcified: false, aboutToMove: false, dirX: -ux, dirY: -uy };
+  if (progress < 0.74) {
+    const t = 1 - (0.5 - 0.5 * Math.cos(Math.PI * ((progress - 0.5) / 0.24)));
+    return { t, calcified: false, aboutToMove: false, warningProgress: 0, warningSecondsLeft: 0, dirX: -ux, dirY: -uy };
   }
-  return { t: 0, calcified: true, aboutToMove: progress > 0.91, dirX: ux, dirY: uy };
+  const warnStart = 0.81;
+  const aboutToMove = progress >= warnStart;
+  const warningProgress = aboutToMove ? Math.min(1, (progress - warnStart) / (1 - warnStart)) : 0;
+  const warningSecondsLeft = aboutToMove ? Math.max(0, (1 - progress) * barrier.cycleSeconds) : 0;
+  return { t: 0, calcified: true, aboutToMove, warningProgress, warningSecondsLeft, dirX: ux, dirY: uy };
 }
 
 function updateBarriers(deltaSeconds) {
@@ -3889,6 +3919,7 @@ function updateBarriers(deltaSeconds) {
   }
 
   gameState.barrierElapsed += deltaSeconds;
+  gameState.barrierImpact.timer = Math.max(0, gameState.barrierImpact.timer - deltaSeconds);
   const blend = 1 - Math.exp(-10 * deltaSeconds);
   const player = gameState.player;
   const px = player.x * viewWidth;
@@ -3902,6 +3933,8 @@ function updateBarriers(deltaSeconds) {
     barrier.y = barrier.startY + (barrier.endY - barrier.startY) * motion.t;
     barrier.calcified = motion.calcified;
     barrier.aboutToMove = motion.aboutToMove;
+    barrier.warningProgress = motion.warningProgress;
+    barrier.warningSecondsLeft = motion.warningSecondsLeft;
     barrier.moveDirX = motion.dirX;
     barrier.moveDirY = motion.dirY;
     barrier.calcifyBlend += ((motion.calcified ? 1 : 0) - barrier.calcifyBlend) * blend;
@@ -3924,7 +3957,7 @@ function updateBarriers(deltaSeconds) {
 
     if (dist <= hitRadius) {
       player.invulnTimer = 1.35;
-      barrier.hitFlashTimer = 0.55;
+      barrier.hitFlashTimer = 0.65;
 
       let pushX = dx;
       let pushY = dy;
@@ -3943,6 +3976,10 @@ function updateBarriers(deltaSeconds) {
       player.x = Math.max(limits.minX, Math.min(limits.maxX, player.x + (nx * overlapPx) / Math.max(1, viewWidth)));
       player.y = Math.max(limits.minY, Math.min(limits.maxY, player.y + (ny * overlapPx) / Math.max(1, viewHeight)));
 
+      gameState.barrierImpact.timer = 0.95;
+      gameState.barrierImpact.x = closestX / Math.max(1, viewWidth);
+      gameState.barrierImpact.y = closestY / Math.max(1, viewHeight);
+
       spawnInteractionSparks(closestX, closestY, "hazard");
       applyLifePenalty(
         "HIT CALCIFYING BARRIER · -1 LIFE",
@@ -3960,37 +3997,131 @@ function drawBarrierDangerZone(barrier, time) {
   const y2 = barrier.endY * viewHeight;
   const bw = barrier.halfWidth * viewWidth;
   const bh = barrier.halfHeight * viewHeight;
-  const corridorWidth = Math.min(bw, bh) * 2.15;
-  const pulse = 0.65 + 0.35 * Math.sin(time * 3.4);
+
+  const zoneLeft = Math.min(x1, x2) - bw;
+  const zoneTop = Math.min(y1, y2) - bh;
+  const zoneW = Math.abs(x2 - x1) + bw * 2;
+  const zoneH = Math.abs(y2 - y1) + bh * 2;
+  const zoneRadius = Math.min(bw, bh) * 0.45;
+
+  const playerCenter = getPlayerScreenCenter(false);
+  const nearX = Math.max(zoneLeft, Math.min(playerCenter.x, zoneLeft + zoneW));
+  const nearY = Math.max(zoneTop, Math.min(playerCenter.y, zoneTop + zoneH));
+  const playerDist = Math.hypot(playerCenter.x - nearX, playerCenter.y - nearY);
+  const proximityBoost = Math.max(0, 1 - playerDist / Math.max(30, viewWidth * 0.08));
+
+  const isWarning = barrier.aboutToMove;
+  const pulse = 0.65 + 0.35 * Math.sin(time * (isWarning ? 12 : 3.6));
+  const hitBoost = barrier.hitFlashTimer > 0 ? barrier.hitFlashTimer / 0.65 : 0;
 
   context.save();
-  context.lineCap = "round";
 
-  // Translucent danger corridor indicating timed barrier sweep zone
-  context.strokeStyle = `rgba(255, 102, 130, ${0.09 + 0.04 * pulse})`;
-  context.lineWidth = corridorWidth;
-  context.beginPath();
-  context.moveTo(x1, y1);
-  context.lineTo(x2, y2);
-  context.stroke();
+  // Full swept rectangular danger-zone highlight
+  const fillAlpha = isWarning
+    ? 0.14 + 0.09 * pulse + proximityBoost * 0.06
+    : 0.075 + proximityBoost * 0.07 + hitBoost * 0.14;
+  context.fillStyle = isWarning
+    ? `rgba(255, 178, 86, ${fillAlpha})`
+    : `rgba(255, 92, 124, ${fillAlpha})`;
+  drawRoundedRectPath(zoneLeft, zoneTop, zoneW, zoneH, zoneRadius);
+  context.fill();
 
-  // Dashed hazard guide track
-  context.strokeStyle = `rgba(255, 146, 166, ${0.26 + 0.12 * pulse})`;
-  context.lineWidth = Math.max(1.2, viewWidth * 0.0018);
-  context.setLineDash([Math.max(5, viewWidth * 0.008), Math.max(6, viewWidth * 0.01)]);
-  context.beginPath();
-  context.moveTo(x1, y1);
-  context.lineTo(x2, y2);
+  // Crisp dashed hazard perimeter around the swept zone
+  const borderAlpha = isWarning
+    ? 0.58 + 0.32 * pulse
+    : 0.28 + proximityBoost * 0.34 + hitBoost * 0.4;
+  context.strokeStyle = isWarning
+    ? `rgba(255, 206, 114, ${borderAlpha})`
+    : `rgba(255, 128, 152, ${borderAlpha})`;
+  context.lineWidth = Math.max(1.2, viewWidth * (isWarning ? 0.0022 : 0.0016 + proximityBoost * 0.0008));
+  context.setLineDash([Math.max(5, viewWidth * 0.008), Math.max(6, viewWidth * 0.009)]);
+  drawRoundedRectPath(zoneLeft, zoneTop, zoneW, zoneH, zoneRadius);
   context.stroke();
   context.setLineDash([]);
 
-  // Endpoint mineral anchor nodes
-  const anchorR = Math.max(3, viewWidth * 0.0045);
-  context.fillStyle = "rgba(255, 138, 160, 0.38)";
+  // Centerline sweep guide & animated warning chevrons showing upcoming direction
+  context.lineCap = "round";
+  context.strokeStyle = isWarning
+    ? `rgba(255, 210, 126, ${0.42 + 0.28 * pulse})`
+    : "rgba(255, 146, 166, 0.24)";
+  context.lineWidth = Math.max(1.2, viewWidth * 0.0018);
   context.beginPath();
-  context.arc(x1, y1, anchorR, 0, Math.PI * 2);
-  context.arc(x2, y2, anchorR, 0, Math.PI * 2);
+  context.moveTo(x1, y1);
+  context.lineTo(x2, y2);
+  context.stroke();
+
+  if (isWarning) {
+    const chevCount = 4;
+    const chevSize = Math.max(4.5, viewWidth * 0.0068);
+    const perpX = -barrier.moveDirY;
+    const perpY = barrier.moveDirX;
+    const sweepStartX = barrier.moveDirX * (x2 - x1) + barrier.moveDirY * (y2 - y1) >= 0 ? x1 : x2;
+    const sweepStartY = barrier.moveDirX * (x2 - x1) + barrier.moveDirY * (y2 - y1) >= 0 ? y1 : y2;
+    const sweepEndX = sweepStartX === x1 ? x2 : x1;
+    const sweepEndY = sweepStartY === y1 ? y2 : y1;
+
+    context.strokeStyle = `rgba(255, 224, 148, ${0.55 + 0.45 * pulse})`;
+    context.lineWidth = Math.max(1.8, viewWidth * 0.0024);
+    for (let c = 0; c < chevCount; c += 1) {
+      const t = ((time * 1.4 + c / chevCount) % 1 + 1) % 1;
+      const cx = sweepStartX + (sweepEndX - sweepStartX) * t;
+      const cy = sweepStartY + (sweepEndY - sweepStartY) * t;
+      context.beginPath();
+      context.moveTo(cx - barrier.moveDirX * chevSize + perpX * chevSize, cy - barrier.moveDirY * chevSize + perpY * chevSize);
+      context.lineTo(cx, cy);
+      context.lineTo(cx - barrier.moveDirX * chevSize - perpX * chevSize, cy - barrier.moveDirY * chevSize - perpY * chevSize);
+      context.stroke();
+    }
+  }
+
+  context.restore();
+}
+
+function drawBarrierImpactFeedback() {
+  if (gameState.barrierImpact.timer <= 0) {
+    return;
+  }
+
+  const progress = 1 - gameState.barrierImpact.timer / 0.95;
+  const ix = gameState.barrierImpact.x * viewWidth;
+  const iy = gameState.barrierImpact.y * viewHeight;
+  const alpha = Math.max(0, 1 - progress);
+
+  context.save();
+
+  // Expanding coral-white collision shockwave ring
+  const ringR = Math.max(10, viewWidth * (0.018 + progress * 0.075));
+  context.strokeStyle = `rgba(255, 168, 186, ${alpha * 0.9})`;
+  context.lineWidth = Math.max(2, viewWidth * 0.004 * (1 - progress * 0.55));
+  context.beginPath();
+  context.arc(ix, iy, ringR, 0, Math.PI * 2);
+  context.stroke();
+
+  // Floating "-1 LIFE · BARRIER HIT!" callout clamped within canvas
+  const fontSize = Math.max(10, Math.round(viewWidth * 0.0145));
+  const label = "-1 LIFE · BARRIER HIT!";
+  context.font = `800 ${fontSize}px "Trebuchet MS", "Segoe UI", sans-serif`;
+  context.textBaseline = "middle";
+  const textW = context.measureText(label).width;
+  const padX = fontSize * 0.7;
+  const pillW = textW + padX * 2;
+  const pillH = Math.max(20, fontSize * 1.75);
+  const margin = 8;
+  const pillX = Math.max(margin, Math.min(viewWidth - pillW - margin, ix - pillW * 0.5));
+  const floatOffset = progress * viewHeight * 0.055;
+  const pillY = Math.max(margin, Math.min(viewHeight - pillH - margin, iy - pillH - 12 - floatOffset));
+
+  context.globalAlpha = Math.min(1, alpha * 1.35);
+  context.fillStyle = "rgba(48, 12, 22, 0.92)";
+  context.strokeStyle = "rgba(255, 134, 158, 0.95)";
+  context.lineWidth = 1.4;
+  drawRoundedRectPath(pillX, pillY, pillW, pillH, pillH * 0.45);
   context.fill();
+  context.stroke();
+
+  context.fillStyle = "#ffe6ec";
+  context.textAlign = "center";
+  context.fillText(label, pillX + pillW * 0.5, pillY + pillH * 0.52);
 
   context.restore();
 }
@@ -4011,15 +4142,21 @@ function drawCalcifyingBarriers(time) {
     const bw = barrier.halfWidth * viewWidth;
     const bh = barrier.halfHeight * viewHeight;
     const calcify = barrier.calcifyBlend;
-    const hitFlash = barrier.hitFlashTimer > 0 ? barrier.hitFlashTimer / 0.55 : 0;
-    const pulse = 0.65 + 0.35 * Math.sin(time * 4.5 + barrier.phaseOffset * 10);
+    const isWarning = barrier.aboutToMove;
+    const hitFlash = barrier.hitFlashTimer > 0 ? barrier.hitFlashTimer / 0.65 : 0;
+    const pulse = 0.65 + 0.35 * Math.sin(time * (isWarning ? 12 : 4.5) + barrier.phaseOffset * 10);
 
     context.save();
 
     // Danger aura around moving barrier
-    const auraR = Math.max(bw, bh) * (1.55 + calcify * 0.25 + hitFlash * 0.35);
+    const auraR = Math.max(bw, bh) * (1.55 + calcify * 0.25 + hitFlash * 0.45);
     const aura = context.createRadialGradient(bx, by, Math.min(bw, bh) * 0.3, bx, by, auraR);
-    aura.addColorStop(0, `rgba(255, 96, 132, ${0.22 + calcify * 0.16 + hitFlash * 0.32})`);
+    aura.addColorStop(
+      0,
+      isWarning
+        ? `rgba(255, 186, 92, ${0.26 + 0.16 * pulse + hitFlash * 0.3})`
+        : `rgba(255, 96, 132, ${0.22 + calcify * 0.16 + hitFlash * 0.35})`
+    );
     aura.addColorStop(1, "rgba(0, 0, 0, 0)");
     context.fillStyle = aura;
     context.beginPath();
@@ -4028,19 +4165,21 @@ function drawCalcifyingBarriers(time) {
 
     // Outer hazard perimeter ring
     const pad = Math.max(4, viewWidth * 0.006);
-    context.strokeStyle = `rgba(255, 132, 156, ${0.42 + calcify * 0.32 * pulse + hitFlash * 0.35})`;
-    context.lineWidth = Math.max(1.2, viewWidth * (0.0018 + calcify * 0.001));
+    context.strokeStyle = isWarning
+      ? `rgba(255, 212, 118, ${0.65 + 0.32 * pulse})`
+      : `rgba(255, 132, 156, ${0.42 + calcify * 0.32 * pulse + hitFlash * 0.4})`;
+    context.lineWidth = Math.max(1.2, viewWidth * (0.0018 + (isWarning ? 0.0012 : calcify * 0.001)));
     drawRoundedRectPath(bx - bw - pad, by - bh - pad, (bw + pad) * 2, (bh + pad) * 2, Math.min(bw, bh) * 0.45);
     context.stroke();
 
     // Calcified limestone & coral barrier body
     const bodyGrad = context.createLinearGradient(bx - bw, by - bh, bx + bw, by + bh);
     bodyGrad.addColorStop(0, "#3a2232");
-    bodyGrad.addColorStop(0.5, calcify > 0.4 ? "#8d4358" : "#6a3448");
+    bodyGrad.addColorStop(0.5, isWarning ? "#9c5646" : calcify > 0.4 ? "#8d4358" : "#6a3448");
     bodyGrad.addColorStop(1, "#2a1926");
     context.fillStyle = bodyGrad;
-    context.strokeStyle = hitFlash > 0 ? "#ffdce4" : calcify > 0.5 ? "#ff9fb2" : "#e3788f";
-    context.lineWidth = Math.max(1.6, viewWidth * 0.0024);
+    context.strokeStyle = hitFlash > 0 ? "#fff0f4" : isWarning ? "#ffd184" : calcify > 0.5 ? "#ff9fb2" : "#e3788f";
+    context.lineWidth = Math.max(1.6, viewWidth * (hitFlash > 0 ? 0.0034 : 0.0024));
     drawRoundedRectPath(bx - bw, by - bh, bw * 2, bh * 2, Math.min(bw, bh) * 0.38);
     context.fill();
     context.stroke();
@@ -4049,7 +4188,7 @@ function drawCalcifyingBarriers(time) {
     const isVertical = bh > bw;
     const spineCount = 4;
     const spineExtend = Math.min(bw, bh) * (0.28 + calcify * 0.25);
-    context.fillStyle = calcify > 0.5 ? "#ffb4c4" : "#d97b91";
+    context.fillStyle = isWarning ? "#ffd694" : calcify > 0.5 ? "#ffb4c4" : "#d97b91";
     for (let i = 0; i < spineCount; i += 1) {
       const ratio = (i / (spineCount - 1) - 0.5) * 1.45;
       for (const side of [-1, 1]) {
@@ -4073,7 +4212,9 @@ function drawCalcifyingBarriers(time) {
     }
 
     // Glowing calcifying core vein
-    context.strokeStyle = `rgba(255, 198, 210, ${0.5 + calcify * 0.4 * pulse})`;
+    context.strokeStyle = isWarning
+      ? `rgba(255, 228, 162, ${0.65 + 0.35 * pulse})`
+      : `rgba(255, 198, 210, ${0.5 + calcify * 0.4 * pulse})`;
     context.lineWidth = Math.max(1.5, Math.min(bw, bh) * 0.22);
     context.lineCap = "round";
     context.beginPath();
@@ -4086,25 +4227,39 @@ function drawCalcifyingBarriers(time) {
     }
     context.stroke();
 
-    // Pre-movement directional indicator before barrier sweeps
-    if (barrier.aboutToMove) {
-      const arrowDist = (isVertical ? bh : bw) + pad * 2.2;
-      const ax = bx + barrier.moveDirX * arrowDist;
-      const ay = by + barrier.moveDirY * arrowDist;
-      const chev = Math.max(4, viewWidth * 0.007);
-      const perpX = -barrier.moveDirY;
-      const perpY = barrier.moveDirX;
-      context.strokeStyle = `rgba(255, 212, 136, ${0.55 + 0.45 * Math.sin(time * 14)})`;
-      context.lineWidth = Math.max(1.6, viewWidth * 0.0024);
-      context.beginPath();
-      context.moveTo(ax - barrier.moveDirX * chev + perpX * chev, ay - barrier.moveDirY * chev + perpY * chev);
-      context.lineTo(ax, ay);
-      context.lineTo(ax - barrier.moveDirX * chev - perpX * chev, ay - barrier.moveDirY * chev - perpY * chev);
+    // Pre-movement warning countdown badge & radial indicator on the barrier
+    if (isWarning) {
+      const warnText = `MOVE ${barrier.warningSecondsLeft.toFixed(1)}s`;
+      const fontSize = Math.max(9, Math.round(viewWidth * 0.011));
+      context.font = `800 ${fontSize}px "Trebuchet MS", "Segoe UI", sans-serif`;
+      context.textBaseline = "middle";
+      const textW = context.measureText(warnText).width;
+      const badgeW = textW + fontSize * 1.1;
+      const badgeH = Math.max(16, fontSize * 1.55);
+      const badgeX = Math.max(8, Math.min(viewWidth - badgeW - 8, bx - badgeW * 0.5));
+      const badgeY = Math.max(8, by - bh - pad - badgeH - 4);
+
+      context.fillStyle = "rgba(44, 24, 8, 0.92)";
+      context.strokeStyle = `rgba(255, 212, 124, ${0.72 + 0.28 * pulse})`;
+      context.lineWidth = 1.2;
+      drawRoundedRectPath(badgeX, badgeY, badgeW, badgeH, badgeH * 0.45);
+      context.fill();
       context.stroke();
+
+      // Countdown progress fill bar along bottom of warning pill
+      const barW = Math.max(0, (badgeW - 6) * (1 - barrier.warningProgress));
+      context.fillStyle = "rgba(255, 206, 108, 0.85)";
+      context.fillRect(badgeX + 3, badgeY + badgeH - 3, barW, 2);
+
+      context.fillStyle = "#fff1d0";
+      context.textAlign = "center";
+      context.fillText(warnText, badgeX + badgeW * 0.5, badgeY + badgeH * 0.48);
     }
 
     context.restore();
   }
+
+  drawBarrierImpactFeedback();
 }
 
 const MAX_PHYSICS_STEP = 1 / 120;

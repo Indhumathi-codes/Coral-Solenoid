@@ -138,8 +138,8 @@ const gameState = {
     halfWidth: 0.036,
     halfHeight: 0.026,
     maxSpeed: 0.44,
-    acceleration: 14,
-    damping: 9,
+    acceleration: 22,
+    damping: 12,
     facing: 1,
     facingVisual: 1,
     tilt: 0,
@@ -183,11 +183,13 @@ const gameState = {
 
 const ACTIVE_PULSES = [];
 
-const pressedKeys = new Set();
+const heldMovementKeys = new Map();
 const heldInteractionKeys = new Set();
 const activeTouchPointers = new Map();
 const activeActionPointers = new Set();
 const activePulsePointers = new Set();
+let movementOrderCounter = 0;
+let touchDirectionOrder = 0;
 const MOVEMENT_KEY_MAP = {
   ArrowLeft: "left",
   ArrowRight: "right",
@@ -197,6 +199,16 @@ const MOVEMENT_KEY_MAP = {
   d: "right",
   w: "up",
   s: "down"
+};
+const MOVEMENT_CODE_MAP = {
+  ArrowLeft: "left",
+  ArrowRight: "right",
+  ArrowUp: "up",
+  ArrowDown: "down",
+  KeyA: "left",
+  KeyD: "right",
+  KeyW: "up",
+  KeyS: "down"
 };
 
 const touchControlsElement = document.getElementById("touch-controls");
@@ -1598,13 +1610,31 @@ function drawBackground(time) {
   drawAtmosphericVignette();
 }
 
-function isDirectionActive(direction) {
-  return pressedKeys.has(direction) || isTouchDirectionHeld(direction);
+function getLatestDirectionOrder(direction) {
+  let latestOrder = 0;
+  for (const entry of heldMovementKeys.values()) {
+    if (entry.direction === direction && entry.order > latestOrder) {
+      latestOrder = entry.order;
+    }
+  }
+  if (isTouchDirectionHeld(direction) && touchDirectionOrder > latestOrder) {
+    latestOrder = touchDirectionOrder;
+  }
+  return latestOrder;
+}
+
+function getAxisInput(negativeDir, positiveDir) {
+  const negOrder = getLatestDirectionOrder(negativeDir);
+  const posOrder = getLatestDirectionOrder(positiveDir);
+  if (negOrder === 0 && posOrder === 0) {
+    return 0;
+  }
+  return posOrder >= negOrder ? 1 : -1;
 }
 
 function getMovementInput() {
-  const x = (isDirectionActive("right") ? 1 : 0) - (isDirectionActive("left") ? 1 : 0);
-  const y = (isDirectionActive("down") ? 1 : 0) - (isDirectionActive("up") ? 1 : 0);
+  const x = getAxisInput("left", "right");
+  const y = getAxisInput("up", "down");
 
   if (x === 0 && y === 0) {
     return { x: 0, y: 0 };
@@ -1660,10 +1690,7 @@ function updatePlayer(deltaSeconds) {
   }
 
   const levelConfig = getCurrentLevelConfig();
-  const turbulence = gameState.current.warningActive
-    ? Math.sin(gameState.elapsedSeconds * 16) * 0.012
-    : 0;
-  const currentForceX = gameState.current.visualFlow * levelConfig.currentStrength + turbulence;
+  const currentForceX = gameState.current.visualFlow * levelConfig.currentStrength;
 
   const prevX = player.x;
   const prevY = player.y;
@@ -3486,6 +3513,18 @@ function startGame() {
   }
 }
 
+function getMovementKeyBinding(event, normalizedKey) {
+  const keyAction = MOVEMENT_KEY_MAP[normalizedKey];
+  if (keyAction) {
+    return { token: `key:${normalizedKey}`, direction: keyAction };
+  }
+  const codeAction = MOVEMENT_CODE_MAP[event.code];
+  if (codeAction) {
+    return { token: `code:${event.code}`, direction: codeAction };
+  }
+  return null;
+}
+
 function handleKeyDown(event) {
   if (event.ctrlKey || event.metaKey || event.altKey) {
     return;
@@ -3526,8 +3565,8 @@ function handleKeyDown(event) {
     return;
   }
 
-  const action = MOVEMENT_KEY_MAP[normalizedKey];
-  if (!action) {
+  const binding = getMovementKeyBinding(event, normalizedKey);
+  if (!binding) {
     return;
   }
 
@@ -3535,7 +3574,13 @@ function handleKeyDown(event) {
     event.preventDefault();
   }
   activeInputMode = "keyboard";
-  pressedKeys.add(action);
+  if (!heldMovementKeys.has(binding.token)) {
+    movementOrderCounter += 1;
+    heldMovementKeys.set(binding.token, {
+      direction: binding.direction,
+      order: movementOrderCounter
+    });
+  }
 }
 
 function handleKeyUp(event) {
@@ -3546,9 +3591,9 @@ function handleKeyUp(event) {
     return;
   }
 
-  const action = MOVEMENT_KEY_MAP[normalizedKey];
-  if (action) {
-    pressedKeys.delete(action);
+  heldMovementKeys.delete(`key:${normalizedKey}`);
+  if (event.code) {
+    heldMovementKeys.delete(`code:${event.code}`);
   }
 }
 
@@ -3577,6 +3622,8 @@ function handleTouchPointerMove(event) {
   if (dpadBtn && dpadBtn.dataset.direction) {
     const nextDirection = dpadBtn.dataset.direction;
     if (activeTouchPointers.get(event.pointerId) !== nextDirection) {
+      movementOrderCounter += 1;
+      touchDirectionOrder = movementOrderCounter;
       activeTouchPointers.set(event.pointerId, nextDirection);
       syncDpadVisualState();
     }
@@ -3618,6 +3665,8 @@ function initializeTouchControls() {
       }
       event.preventDefault();
       activeInputMode = "touch";
+      movementOrderCounter += 1;
+      touchDirectionOrder = movementOrderCounter;
       activeTouchPointers.set(event.pointerId, button.dataset.direction);
       syncDpadVisualState();
     });
@@ -3665,11 +3714,12 @@ function initializeTouchControls() {
 }
 
 function clearMovementKeys() {
-  pressedKeys.clear();
+  heldMovementKeys.clear();
   heldInteractionKeys.clear();
   activeTouchPointers.clear();
   activeActionPointers.clear();
   activePulsePointers.clear();
+  touchDirectionOrder = 0;
   syncDpadVisualState();
   if (touchActionButton) {
     touchActionButton.classList.remove("is-pressed");
@@ -3886,10 +3936,12 @@ function updateBarriers(deltaSeconds) {
       const nx = pushX / pushMag;
       const ny = pushY / pushMag;
 
-      player.vx = nx * 0.28;
-      player.vy = ny * 0.28;
-      player.x = Math.max(limits.minX, Math.min(limits.maxX, player.x + nx * 0.032));
-      player.y = Math.max(limits.minY, Math.min(limits.maxY, player.y + ny * 0.032));
+      const aspect = viewWidth / Math.max(1, viewHeight);
+      const overlapPx = Math.max(1, hitRadius + 1 - dist);
+      player.vx = nx * 0.24;
+      player.vy = ny * 0.24 * aspect;
+      player.x = Math.max(limits.minX, Math.min(limits.maxX, player.x + (nx * overlapPx) / Math.max(1, viewWidth)));
+      player.y = Math.max(limits.minY, Math.min(limits.maxY, player.y + (ny * overlapPx) / Math.max(1, viewHeight)));
 
       spawnInteractionSparks(closestX, closestY, "hazard");
       applyLifePenalty(
@@ -4055,23 +4107,39 @@ function drawCalcifyingBarriers(time) {
   }
 }
 
+const MAX_PHYSICS_STEP = 1 / 120;
+
+function stepGameplaySimulation(deltaSeconds) {
+  let remaining = deltaSeconds;
+  while (remaining > 0.00001) {
+    const step = Math.min(MAX_PHYSICS_STEP, remaining);
+    remaining -= step;
+    updateCurrentCycle(step);
+    updatePlayer(step);
+    updateBarriers(step);
+    updateSolenoids(step);
+    if (gameState.phase !== "playing") {
+      break;
+    }
+  }
+}
+
 function animate(timestamp) {
   const deltaSeconds = gameState.lastFrameTime
-    ? Math.min(0.1, Math.max(0, (timestamp - gameState.lastFrameTime) / 1000))
+    ? Math.min(0.05, Math.max(0, (timestamp - gameState.lastFrameTime) / 1000))
     : 0;
   gameState.lastFrameTime = timestamp;
   gameState.elapsedSeconds += deltaSeconds;
 
   if (gameState.phase === "playing") {
     gameState.timeRemaining = Math.max(0, gameState.timeRemaining - deltaSeconds);
-    updateCurrentCycle(deltaSeconds);
-    syncHud();
     if (gameState.timeRemaining <= 0) {
+      updateCurrentCycle(deltaSeconds);
+      syncHud();
       showResultScreen("failed", "Countdown expired! Reversing tides overwhelmed the solenoid array.");
     } else {
-      updatePlayer(deltaSeconds);
-      updateBarriers(deltaSeconds);
-      updateSolenoids(deltaSeconds);
+      stepGameplaySimulation(deltaSeconds);
+      syncHud();
     }
   } else if (gameState.phase === "transition_success") {
     updateCurrentCycle(deltaSeconds);
@@ -4122,10 +4190,16 @@ syncHud();
 updateTutorialState();
 window.addEventListener("keydown", handleKeyDown);
 window.addEventListener("keyup", handleKeyUp);
-window.addEventListener("blur", clearMovementKeys);
+window.addEventListener("blur", () => {
+  gameState.lastFrameTime = 0;
+  clearMovementKeys();
+});
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
+    gameState.lastFrameTime = 0;
     clearMovementKeys();
+  } else {
+    gameState.lastFrameTime = 0;
   }
 });
 initializeTouchControls();

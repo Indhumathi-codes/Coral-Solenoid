@@ -18,6 +18,35 @@
         <p>Lives: <span id="lives">3</span></p>
       </section>
 
+      <section id="tutorial-panel" aria-label="Level 1 tutorial and pin-lock objective">
+        <div class="tutorial-header">
+          <div class="tutorial-title-group">
+            <span id="tutorial-step-badge" class="tutorial-badge">LEVEL 1 · STEP 1 / 3</span>
+            <span id="tutorial-objective-title" class="tutorial-title">Objective: Pin-Lock Coils A–D &amp; Pulse</span>
+          </div>
+          <div class="pinlock-coils" aria-label="Pin-lock coil status">
+            <span class="pinlock-chip" data-coil-id="coil-alpha">A</span>
+            <span class="pinlock-chip" data-coil-id="coil-beta">B</span>
+            <span class="pinlock-chip" data-coil-id="coil-gamma">C</span>
+            <span class="pinlock-chip" data-coil-id="coil-delta">D</span>
+            <span id="pinlock-count" class="pinlock-count">0/4</span>
+          </div>
+        </div>
+
+        <p id="tutorial-instruction" class="tutorial-instruction">
+          Move your submersible across the reef using WASD or Arrow Keys.
+        </p>
+
+        <div class="tutorial-footer">
+          <div class="tutorial-steps" aria-label="Tutorial steps">
+            <span class="tutorial-step-pill is-active" data-step="1">1. Move</span>
+            <span class="tutorial-step-pill" data-step="2">2. Engage A–D</span>
+            <span class="tutorial-step-pill" data-step="3">3. Pulse (P)</span>
+          </div>
+          <button type="button" id="replay-level-button" class="tutorial-reset-btn" hidden>Replay Level 1</button>
+        </div>
+      </section>
+
       <canvas id="game-canvas" width="800" height="600" aria-label="Underwater game area">
         Your browser does not support the HTML canvas.
       </canvas>
@@ -78,7 +107,7 @@
         <p class="story-controls-note">
           <strong>Move:</strong> WASD / Arrows or D-Pad &middot;
           <strong>Engage Coil:</strong> E / Space or ACTION &middot;
-          <strong>Pulse Network:</strong> F / Enter or PULSE
+          <strong>Pulse Network:</strong> P (or F / Enter) or PULSE
         </p>
 
         <button type="button" id="start-game-button">Start Game</button>

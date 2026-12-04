@@ -18,7 +18,7 @@ const PLAY_BOUNDS = {
 };
 
 const INTERACTION_KEYS = new Set(["e", " "]);
-const PULSE_KEYS = new Set(["f", "Enter"]);
+const PULSE_KEYS = new Set(["p", "f", "Enter"]);
 
 const SOLENOID_INITIAL_COMPONENTS = [
   { id: "coil-alpha", label: "COIL A", x: 0.22, y: 0.26, radius: 0.028, interactRadius: 0.115, phase: 0.4 },
@@ -70,6 +70,12 @@ const gameState = {
     pulseBannerCount: 0,
     pulseEmptyTimer: 0,
     hasInteracted: false
+  },
+  tutorial: {
+    step: 1,
+    moveDistance: 0,
+    hasMoved: false,
+    completed: false
   }
 };
 
@@ -98,11 +104,21 @@ const touchActionStateLabel = document.getElementById("touch-action-state");
 const touchPulseButton = document.getElementById("touch-pulse-button");
 const storyIntroOverlay = document.getElementById("story-intro");
 const startGameButton = document.getElementById("start-game-button");
+const scoreElement = document.getElementById("score");
+const tutorialPanel = document.getElementById("tutorial-panel");
+const tutorialStepBadge = document.getElementById("tutorial-step-badge");
+const tutorialObjectiveTitle = document.getElementById("tutorial-objective-title");
+const tutorialInstruction = document.getElementById("tutorial-instruction");
+const pinlockCountElement = document.getElementById("pinlock-count");
+const pinlockChips = Array.from(document.querySelectorAll(".pinlock-chip[data-coil-id]"));
+const tutorialStepPills = Array.from(document.querySelectorAll(".tutorial-step-pill[data-step]"));
+const replayLevelButton = document.getElementById("replay-level-button");
 
 let activeInputMode = window.matchMedia && window.matchMedia("(hover: none), (pointer: coarse)").matches
   ? "touch"
   : "keyboard";
 let lastTouchButtonStateKey = "";
+let lastTutorialUiKey = "";
 
 const INTERACTION_SPARKS = Array.from({ length: 24 }, () => ({
   active: false,
@@ -1521,6 +1537,8 @@ function updatePlayer(deltaSeconds) {
     player.vy = 0;
   }
 
+  const prevX = player.x;
+  const prevY = player.y;
   player.x += player.vx * deltaSeconds;
   player.y += player.vy * deltaSeconds;
 
@@ -1546,6 +1564,13 @@ function updatePlayer(deltaSeconds) {
     player.y = limits.maxY;
     if (player.vy > 0) {
       player.vy = 0;
+    }
+  }
+
+  if (!gameState.tutorial.hasMoved) {
+    gameState.tutorial.moveDistance += Math.hypot(player.x - prevX, player.y - prevY);
+    if (gameState.tutorial.moveDistance >= 0.08) {
+      gameState.tutorial.hasMoved = true;
     }
   }
 
@@ -1981,7 +2006,148 @@ function triggerElectricalPulse() {
   gameState.interaction.pulseBannerCount = engagedCoils.length;
   gameState.interaction.subFlashTimer = 0.32;
   gameState.interaction.hasInteracted = true;
+
+  if (!gameState.tutorial.completed && engagedCoils.length === gameState.solenoids.length) {
+    gameState.tutorial.hasMoved = true;
+    gameState.tutorial.completed = true;
+    gameState.tutorial.step = 4;
+    gameState.score += 250;
+    if (scoreElement) {
+      scoreElement.textContent = String(gameState.score);
+    }
+  }
   return true;
+}
+
+function updateTutorialState(engagedCount) {
+  if (gameState.tutorial.completed) {
+    gameState.tutorial.step = 4;
+  } else if (!gameState.tutorial.hasMoved) {
+    gameState.tutorial.step = 1;
+  } else if (engagedCount < gameState.solenoids.length) {
+    gameState.tutorial.step = 2;
+  } else {
+    gameState.tutorial.step = 3;
+  }
+
+  if (!tutorialPanel) {
+    return;
+  }
+
+  const engagedIdsKey = gameState.solenoids.map((coil) => (coil.engaged ? "1" : "0")).join("");
+  const uiKey = `${gameState.tutorial.step}:${engagedIdsKey}:${activeInputMode}:${gameState.tutorial.completed}`;
+  if (uiKey === lastTutorialUiKey) {
+    return;
+  }
+  lastTutorialUiKey = uiKey;
+
+  const totalCoils = gameState.solenoids.length;
+  const step = gameState.tutorial.step;
+  const isTouch = activeInputMode === "touch";
+
+  tutorialPanel.classList.toggle("is-complete", gameState.tutorial.completed);
+
+  if (pinlockCountElement) {
+    pinlockCountElement.textContent = `${engagedCount}/${totalCoils}`;
+  }
+
+  for (const chip of pinlockChips) {
+    const coil = gameState.solenoids.find((item) => item.id === chip.dataset.coilId);
+    chip.classList.toggle("is-locked", Boolean(coil && coil.engaged));
+  }
+
+  for (const pill of tutorialStepPills) {
+    const pillStep = Number(pill.dataset.step);
+    pill.classList.toggle("is-done", step > pillStep || gameState.tutorial.completed);
+    pill.classList.toggle("is-active", !gameState.tutorial.completed && step === pillStep);
+  }
+
+  if (replayLevelButton) {
+    replayLevelButton.hidden = !gameState.tutorial.completed;
+  }
+
+  if (tutorialStepBadge) {
+    tutorialStepBadge.textContent = gameState.tutorial.completed
+      ? "LEVEL 1 · COMPLETE"
+      : `LEVEL 1 · STEP ${step} / 3`;
+  }
+
+  if (tutorialObjectiveTitle) {
+    tutorialObjectiveTitle.textContent = gameState.tutorial.completed
+      ? "Pin-Lock Stabilized (+250)"
+      : "Objective: Pin-Lock Coils A–D & Pulse";
+  }
+
+  if (tutorialInstruction) {
+    if (step === 1) {
+      tutorialInstruction.textContent = isTouch
+        ? "Step 1: Use the D-Pad below to pilot your submersible across the reef shelf."
+        : "Step 1: Move your submersible across the reef shelf using WASD or Arrow Keys.";
+    } else if (step === 2) {
+      tutorialInstruction.textContent = isTouch
+        ? `Step 2: Swim near Coils A–D and tap ACTION to engage all 4 (${engagedCount}/4 pin-locked).`
+        : `Step 2: Swim near Coils A–D and press E or Space to engage all 4 (${engagedCount}/4 pin-locked).`;
+    } else if (step === 3) {
+      tutorialInstruction.textContent = isTouch
+        ? "Step 3: All 4 coils pin-locked! Tap PULSE (or ACTION away from coils) to surge the network."
+        : "Step 3: All 4 coils pin-locked! Press P on your keyboard to send an electrical pulse through the network.";
+    } else {
+      tutorialInstruction.textContent = isTouch
+        ? "Success! Coils A–D are pin-locked and energized. Keep exploring or tap Replay Level 1."
+        : "Success! Coils A–D are pin-locked and energized. Keep exploring or click Replay Level 1.";
+    }
+  }
+}
+
+function resetLevel1Tutorial() {
+  clearMovementKeys();
+  gameState.score = 0;
+  if (scoreElement) {
+    scoreElement.textContent = "0";
+  }
+
+  gameState.player.x = 0.5;
+  gameState.player.y = 0.48;
+  gameState.player.vx = 0;
+  gameState.player.vy = 0;
+  gameState.player.facing = 1;
+  gameState.player.facingVisual = 1;
+  gameState.player.tilt = 0;
+  gameState.player.thrust = 0;
+
+  for (const coil of gameState.solenoids) {
+    coil.engaged = false;
+    coil.highlight = 0;
+    coil.approach = 0;
+    coil.chargeGlow = 0;
+    coil.feedbackTimer = 0;
+    coil.pingHintTimer = 0;
+    coil.pulseGlowTimer = 0;
+  }
+
+  ACTIVE_PULSES.length = 0;
+  gameState.interaction.targetId = null;
+  gameState.interaction.targetProximity = 0;
+  gameState.interaction.promptFlashTimer = 0;
+  gameState.interaction.subReadyGlow = 0;
+  gameState.interaction.subFlashTimer = 0;
+  gameState.interaction.searchPingTimer = 0;
+  gameState.interaction.pulseCooldown = 0;
+  gameState.interaction.pulseBannerTimer = 0;
+  gameState.interaction.pulseBannerCount = 0;
+  gameState.interaction.pulseEmptyTimer = 0;
+
+  gameState.tutorial.step = 1;
+  gameState.tutorial.moveDistance = 0;
+  gameState.tutorial.hasMoved = false;
+  gameState.tutorial.completed = false;
+  lastTutorialUiKey = "";
+  lastTouchButtonStateKey = "";
+  updateTouchControlsUI(null, 0);
+  updateTutorialState(0);
+  if (document.activeElement instanceof HTMLElement) {
+    document.activeElement.blur();
+  }
 }
 
 function updateTouchControlsUI(target, engagedCount) {
@@ -2024,6 +2190,7 @@ function updateSolenoids(deltaSeconds) {
   gameState.interaction.targetId = nearest ? nearest.component.id : null;
   gameState.interaction.targetProximity = nearest ? nearest.proximity : 0;
   updateTouchControlsUI(nearest ? nearest.component : null, engagedCount);
+  updateTutorialState(engagedCount);
   gameState.interaction.promptFlashTimer = Math.max(0, gameState.interaction.promptFlashTimer - deltaSeconds);
   gameState.interaction.subFlashTimer = Math.max(0, gameState.interaction.subFlashTimer - deltaSeconds);
   gameState.interaction.searchPingTimer = Math.max(0, gameState.interaction.searchPingTimer - deltaSeconds);
@@ -2740,7 +2907,7 @@ function drawInteractionStatusBanner(time) {
   let fontSize = Math.max(10, Math.round(viewWidth * 0.0135));
   const bannerY = Math.max(6, PLAY_BOUNDS.top * viewHeight * 0.2);
   const interactHint = activeInputMode === "touch" ? "TAP ACTION" : "PRESS E OR SPACE";
-  const pulseHint = activeInputMode === "touch" ? "TAP ACTION / PULSE" : "PRESS F TO PULSE";
+  const pulseHint = activeInputMode === "touch" ? "TAP ACTION / PULSE" : "PRESS P TO PULSE";
 
   let statusText = engagedCount > 0
     ? `${engagedCount} COIL${engagedCount > 1 ? "S" : ""} ENGAGED · ${pulseHint}`
@@ -3126,6 +3293,10 @@ function animate(timestamp) {
 if (startGameButton) {
   startGameButton.addEventListener("click", startGame);
 }
+if (replayLevelButton) {
+  replayLevelButton.addEventListener("click", resetLevel1Tutorial);
+}
+updateTutorialState(0);
 window.addEventListener("keydown", handleKeyDown);
 window.addEventListener("keyup", handleKeyUp);
 window.addEventListener("blur", clearMovementKeys);

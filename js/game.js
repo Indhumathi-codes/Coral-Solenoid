@@ -95,18 +95,23 @@ const LEVEL_CONFIGS = {
     currentCycleSeconds: 11,
     warningSeconds: 3,
     hasBarriers: false,
+    isAbyssal: false,
     baseBonus: 250
   },
   2: {
     number: 2,
-    badge: "LEVEL 2 · REVERSING TIDES",
-    title: "Pin-Lock Target: Coils A, C & D (Keep B Off)",
+    badge: "LEVEL 2 · ABYSSAL FINALE",
+    title: "Abyssal Pin-Lock: Coils A, C & D (Keep B Off)",
     timeLimitSeconds: 45,
     requiredCoilIds: ["coil-alpha", "coil-gamma", "coil-delta"],
     currentStrength: 0.09,
     currentCycleSeconds: 9,
     warningSeconds: 3,
     hasBarriers: true,
+    isAbyssal: true,
+    minDepthMeters: 2600,
+    maxDepthMeters: 4200,
+    criticalDepthY: 0.54,
     baseBonus: 400
   }
 };
@@ -230,6 +235,9 @@ const timerElement = document.getElementById("timer");
 const hudCurrentElement = document.getElementById("hud-current");
 const currentStateElement = document.getElementById("current-state");
 const currentCountdownElement = document.getElementById("current-countdown");
+const hudDepthElement = document.getElementById("hud-depth");
+const depthValueElement = document.getElementById("depth-value");
+const pressureValueElement = document.getElementById("pressure-value");
 const livesElement = document.getElementById("lives");
 const tutorialPanel = document.getElementById("tutorial-panel");
 const tutorialStepBadge = document.getElementById("tutorial-step-badge");
@@ -251,6 +259,7 @@ const nextLevelButton = document.getElementById("next-level-button");
 let damageFlashTimeoutId = 0;
 let lastRenderedTimerText = "";
 let lastCurrentHudKey = "";
+let lastDepthHudKey = "";
 
 let activeInputMode = window.matchMedia && window.matchMedia("(hover: none), (pointer: coarse)").matches
   ? "touch"
@@ -1601,15 +1610,77 @@ function drawAtmosphericVignette() {
   context.fillRect(0, 0, viewWidth, viewHeight);
 }
 
+function drawAbyssalWaterColumn(time) {
+  const water = context.createLinearGradient(0, 0, 0, viewHeight);
+  water.addColorStop(0, "#01070f");
+  water.addColorStop(0.28, "#021424");
+  water.addColorStop(0.65, "#032234");
+  water.addColorStop(1, "#010a14");
+  context.fillStyle = water;
+  context.fillRect(0, 0, viewWidth, viewHeight);
+
+  // Faint twilight glow from far overhead
+  const driftX = Math.sin(time * 0.18) * 0.03;
+  const twilight = context.createRadialGradient(
+    viewWidth * (0.5 + driftX),
+    viewHeight * -0.1,
+    viewWidth * 0.04,
+    viewWidth * (0.5 + driftX),
+    viewHeight * 0.16,
+    viewWidth * 0.62
+  );
+  twilight.addColorStop(0, "rgba(64, 158, 212, 0.14)");
+  twilight.addColorStop(0.5, "rgba(20, 74, 114, 0.07)");
+  twilight.addColorStop(1, "rgba(1, 10, 20, 0)");
+  context.fillStyle = twilight;
+  context.fillRect(0, 0, viewWidth, viewHeight);
+
+  // Hydrothermal trench vents & deep bioluminescent glow along floor
+  const ventPositions = [0.2, 0.5, 0.8];
+  for (let i = 0; i < ventPositions.length; i += 1) {
+    const vx = viewWidth * ventPositions[i];
+    const vy = viewHeight * 0.94;
+    const pulse = 0.72 + 0.28 * Math.sin(time * 1.4 + i * 1.9);
+    const ventGrad = context.createRadialGradient(vx, vy, 2, vx, vy - viewHeight * 0.05, viewWidth * 0.22);
+    ventGrad.addColorStop(0, `rgba(68, 178, 232, ${0.16 * pulse})`);
+    ventGrad.addColorStop(0.45, `rgba(38, 112, 168, ${0.08 * pulse})`);
+    ventGrad.addColorStop(1, "rgba(1, 10, 20, 0)");
+    context.fillStyle = ventGrad;
+    context.fillRect(0, viewHeight * 0.5, viewWidth, viewHeight * 0.5);
+  }
+}
+
 function drawBackground(time) {
-  drawWaterColumn(time);
-  drawSurfaceCaustics(time);
-  drawLightShafts(time);
+  const isAbyssal = getCurrentLevelConfig().isAbyssal;
+  if (isAbyssal) {
+    drawAbyssalWaterColumn(time);
+    context.save();
+    context.globalAlpha = 0.28;
+    drawLightShafts(time);
+    context.restore();
+  } else {
+    drawWaterColumn(time);
+    drawSurfaceCaustics(time);
+    drawLightShafts(time);
+  }
+
   drawDistantReefLayer(time);
   drawMidgroundReef(time);
   drawForegroundSeabed(time);
-  drawSeabedCaustics(time);
+  if (!isAbyssal) {
+    drawSeabedCaustics(time);
+  }
   drawReefGlowEffects(time);
+
+  if (isAbyssal) {
+    const abyssTint = context.createLinearGradient(0, 0, 0, viewHeight);
+    abyssTint.addColorStop(0, "rgba(2, 8, 20, 0.28)");
+    abyssTint.addColorStop(0.6, "rgba(2, 12, 26, 0.2)");
+    abyssTint.addColorStop(1, "rgba(1, 6, 16, 0.42)");
+    context.fillStyle = abyssTint;
+    context.fillRect(0, 0, viewWidth, viewHeight);
+  }
+
   drawBioluminescentParticles(time);
   drawRisingBubbles(time);
   drawAtmosphericVignette();
@@ -2003,6 +2074,29 @@ function drawPlayer(time) {
     context.restore();
   }
 
+  // Increasing abyssal hydrostatic compression rings around hull in Level 2
+  const depthMetrics = getAbyssalDepthMetrics();
+  if (depthMetrics && depthMetrics.criticalRatio > 0.1) {
+    const ratio = depthMetrics.criticalRatio;
+    const ringColor = depthMetrics.isCritical
+      ? "255, 118, 146"
+      : depthMetrics.isElevated
+        ? "255, 198, 116"
+        : "128, 198, 255";
+    context.save();
+    for (let k = 0; k < 2; k += 1) {
+      const cycle = ((time * (0.65 + ratio * 0.95) + k * 0.5) % 1 + 1) % 1;
+      const scale = 1.72 - cycle * 0.58;
+      const alpha = Math.sin(cycle * Math.PI) * (0.18 + ratio * 0.44);
+      context.strokeStyle = `rgba(${ringColor}, ${alpha})`;
+      context.lineWidth = Math.max(1.1, viewWidth * (0.0014 + ratio * 0.001));
+      context.beginPath();
+      context.ellipse(px, py, w * scale, h * (scale + 0.14), 0, 0, Math.PI * 2);
+      context.stroke();
+    }
+    context.restore();
+  }
+
   // Brief search ping when player presses interact out of range
   if (gameState.interaction.searchPingTimer > 0) {
     const progress = 1 - gameState.interaction.searchPingTimer / 0.38;
@@ -2160,6 +2254,34 @@ function findNearestEngagedCoil() {
   return nearest;
 }
 
+function getAbyssalDepthMetrics() {
+  const config = getCurrentLevelConfig();
+  if (!config.isAbyssal) {
+    return null;
+  }
+
+  const player = gameState.player;
+  const limits = getPlayableLimits(player);
+  const depthRatio = Math.max(0, Math.min(1, (player.y - limits.minY) / Math.max(0.01, limits.maxY - limits.minY)));
+  const depthMeters = Math.round(config.minDepthMeters + depthRatio * (config.maxDepthMeters - config.minDepthMeters));
+  const pressureMPa = Number((depthMeters * 0.0101 + 0.2).toFixed(1));
+  const criticalRatio = Math.max(0, Math.min(1, (player.y - 0.34) / Math.max(0.01, limits.maxY - 0.34)));
+
+  const criticalRatioInDepth = Math.max(0, Math.min(1, (config.criticalDepthY - limits.minY) / Math.max(0.01, limits.maxY - limits.minY)));
+  const criticalDepthMeters = Math.round(config.minDepthMeters + criticalRatioInDepth * (config.maxDepthMeters - config.minDepthMeters));
+
+  return {
+    depthRatio,
+    depthMeters,
+    pressureMPa,
+    criticalRatio,
+    criticalThresholdY: config.criticalDepthY,
+    criticalDepthMeters,
+    isElevated: depthMeters >= 3250,
+    isCritical: player.y >= config.criticalDepthY
+  };
+}
+
 function getCurrentLevelConfig() {
   return LEVEL_CONFIGS[gameState.currentLevel] || LEVEL_CONFIGS[1];
 }
@@ -2222,6 +2344,27 @@ function syncHud() {
       hudCurrentElement.classList.toggle("is-flood", phaseInfo.id === "FLOOD");
       hudCurrentElement.classList.toggle("is-ebb", phaseInfo.id === "EBB");
       hudCurrentElement.classList.toggle("is-warning", gameState.current.warningActive);
+    }
+  }
+  if (hudDepthElement && depthValueElement && pressureValueElement) {
+    const depthMetrics = getAbyssalDepthMetrics();
+    if (!depthMetrics) {
+      if (!hudDepthElement.hidden) {
+        hudDepthElement.hidden = true;
+        lastDepthHudKey = "";
+      }
+    } else {
+      if (hudDepthElement.hidden) {
+        hudDepthElement.hidden = false;
+      }
+      const depthKey = `${depthMetrics.depthMeters}:${depthMetrics.pressureMPa}:${depthMetrics.isElevated}:${depthMetrics.isCritical}`;
+      if (depthKey !== lastDepthHudKey) {
+        lastDepthHudKey = depthKey;
+        depthValueElement.textContent = `${depthMetrics.depthMeters}m`;
+        pressureValueElement.textContent = `${depthMetrics.pressureMPa.toFixed(1)} MPa`;
+        hudDepthElement.classList.toggle("is-elevated", depthMetrics.isElevated && !depthMetrics.isCritical);
+        hudDepthElement.classList.toggle("is-critical", depthMetrics.isCritical);
+      }
     }
   }
 }
@@ -4262,6 +4405,127 @@ function drawCalcifyingBarriers(time) {
   drawBarrierImpactFeedback();
 }
 
+function drawAbyssalDepthOverlay(time) {
+  const depthMetrics = getAbyssalDepthMetrics();
+  if (!depthMetrics) {
+    return;
+  }
+
+  const left = PLAY_BOUNDS.left * viewWidth;
+  const right = PLAY_BOUNDS.right * viewWidth;
+  const top = PLAY_BOUNDS.top * viewHeight;
+  const bottom = PLAY_BOUNDS.bottom * viewHeight;
+  const critY = depthMetrics.criticalThresholdY * viewHeight;
+  const pulse = 0.65 + 0.35 * Math.sin(time * (depthMetrics.isCritical ? 8 : 3.2));
+
+  context.save();
+
+  // Soft critical-depth zone shading below the threshold line
+  const abyssZone = context.createLinearGradient(0, critY, 0, bottom);
+  abyssZone.addColorStop(0, `rgba(255, 102, 136, ${0.03 + depthMetrics.criticalRatio * 0.05})`);
+  abyssZone.addColorStop(1, `rgba(255, 76, 118, ${0.08 + depthMetrics.criticalRatio * 0.09})`);
+  context.fillStyle = abyssZone;
+  context.fillRect(left, critY, right - left, bottom - critY);
+
+  // Horizontal dashed critical depth threshold marker
+  context.strokeStyle = depthMetrics.isCritical
+    ? `rgba(255, 128, 152, ${0.42 + 0.25 * pulse})`
+    : `rgba(255, 178, 116, ${0.26 + depthMetrics.criticalRatio * 0.22})`;
+  context.lineWidth = Math.max(1, viewWidth * 0.0016);
+  context.setLineDash([Math.max(6, viewWidth * 0.01), Math.max(7, viewWidth * 0.012)]);
+  context.beginPath();
+  context.moveTo(left, critY);
+  context.lineTo(right, critY);
+  context.stroke();
+  context.setLineDash([]);
+
+  // Crisp critical depth label tucked inside right boundary
+  const labelSize = Math.max(9, Math.round(viewWidth * 0.0108));
+  context.font = `700 ${labelSize}px "Trebuchet MS", "Segoe UI", sans-serif`;
+  context.textAlign = "right";
+  context.textBaseline = "bottom";
+  context.fillStyle = depthMetrics.isCritical
+    ? `rgba(255, 182, 198, ${0.78 + 0.2 * pulse})`
+    : "rgba(255, 208, 152, 0.68)";
+  context.fillText(`CRITICAL DEPTH · ${depthMetrics.criticalDepthMeters}m`, right - Math.max(10, viewWidth * 0.015), critY - 4);
+
+  // Vertical depth ruler on far right edge of play bounds
+  const rulerX = right - Math.max(6, viewWidth * 0.007);
+  context.strokeStyle = "rgba(136, 204, 255, 0.25)";
+  context.lineWidth = 1;
+  context.beginPath();
+  context.moveTo(rulerX, top + 12);
+  context.lineTo(rulerX, bottom - 12);
+  context.stroke();
+
+  const markerY = top + 12 + depthMetrics.depthRatio * (bottom - top - 24);
+  context.fillStyle = depthMetrics.isCritical ? "#ff8ea6" : depthMetrics.isElevated ? "#ffd084" : "#88ccff";
+  context.beginPath();
+  context.arc(rulerX, markerY, Math.max(3, viewWidth * 0.0042), 0, Math.PI * 2);
+  context.fill();
+
+  context.restore();
+}
+
+function drawPressureEffectsOverlay(time) {
+  const depthMetrics = getAbyssalDepthMetrics();
+  if (!depthMetrics || depthMetrics.criticalRatio <= 0.02) {
+    return;
+  }
+
+  const ratio = depthMetrics.criticalRatio;
+  const pulse = 0.65 + 0.35 * Math.sin(time * (4 + ratio * 6));
+
+  context.save();
+
+  // Increasing peripheral pressure vignette as player nears critical depth
+  const vignette = context.createRadialGradient(
+    viewWidth * 0.5,
+    viewHeight * 0.48,
+    viewWidth * (0.38 - ratio * 0.14),
+    viewWidth * 0.5,
+    viewHeight * 0.5,
+    viewWidth * 0.72
+  );
+  vignette.addColorStop(0, "rgba(0, 0, 0, 0)");
+  vignette.addColorStop(0.65, `rgba(12, 18, 42, ${ratio * 0.22})`);
+  vignette.addColorStop(
+    1,
+    depthMetrics.isCritical
+      ? `rgba(88, 14, 34, ${0.26 + ratio * 0.24 * pulse})`
+      : `rgba(6, 14, 34, ${0.22 + ratio * 0.24})`
+  );
+  context.fillStyle = vignette;
+  context.fillRect(0, 0, viewWidth, viewHeight);
+
+  // Subtle inward pressure ticks along left/right bounds when pressure rises
+  if (ratio > 0.35) {
+    const left = PLAY_BOUNDS.left * viewWidth;
+    const right = PLAY_BOUNDS.right * viewWidth;
+    const strength = (ratio - 0.35) / 0.65;
+    const tickAlpha = strength * (0.28 + 0.28 * pulse);
+    const tickLen = Math.max(6, viewWidth * (0.008 + strength * 0.008));
+
+    context.strokeStyle = depthMetrics.isCritical
+      ? `rgba(255, 118, 148, ${tickAlpha})`
+      : `rgba(255, 198, 116, ${tickAlpha})`;
+    context.lineWidth = Math.max(1.5, viewWidth * 0.0024);
+    context.lineCap = "round";
+
+    for (let i = 0; i < 4; i += 1) {
+      const ty = viewHeight * (0.24 + i * 0.16);
+      context.beginPath();
+      context.moveTo(left, ty);
+      context.lineTo(left + tickLen, ty);
+      context.moveTo(right, ty);
+      context.lineTo(right - tickLen, ty);
+      context.stroke();
+    }
+  }
+
+  context.restore();
+}
+
 const MAX_PHYSICS_STEP = 1 / 120;
 
 function stepGameplaySimulation(deltaSeconds) {
@@ -4312,9 +4576,11 @@ function animate(timestamp) {
   drawBackground(gameState.elapsedSeconds);
   drawReversingTideCurrents(gameState.elapsedSeconds);
   drawPlayBounds();
+  drawAbyssalDepthOverlay(gameState.elapsedSeconds);
   drawCalcifyingBarriers(gameState.elapsedSeconds);
   drawSolenoids(gameState.elapsedSeconds);
   drawPlayer(gameState.elapsedSeconds);
+  drawPressureEffectsOverlay(gameState.elapsedSeconds);
   if (gameState.phase === "playing" || gameState.phase === "transition_success") {
     drawInteractionPrompt(gameState.elapsedSeconds);
     drawCurrentShiftWarningBanner(gameState.elapsedSeconds);

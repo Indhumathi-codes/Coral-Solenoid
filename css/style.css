@@ -178,6 +178,48 @@ h1 {
   font-weight: 800;
 }
 
+#hud .hud-depth[hidden] {
+  display: none;
+}
+
+#hud .hud-depth {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.58rem;
+  border: 1px solid rgba(114, 186, 255, 0.34);
+  border-radius: 999px;
+  background: rgba(6, 26, 48, 0.78);
+  transition: border-color 180ms ease, background 180ms ease, box-shadow 180ms ease;
+}
+
+#hud .hud-depth span {
+  margin-left: 0.1rem;
+  color: #88ccff;
+  text-shadow: 0 0 10px rgba(136, 204, 255, 0.45);
+}
+
+#hud .hud-depth.is-elevated {
+  border-color: rgba(255, 198, 112, 0.62);
+  background: rgba(54, 34, 16, 0.72);
+}
+
+#hud .hud-depth.is-elevated span {
+  color: #ffd084;
+  text-shadow: 0 0 10px rgba(255, 208, 132, 0.5);
+}
+
+#hud .hud-depth.is-critical {
+  border-color: rgba(255, 116, 146, 0.88);
+  background: rgba(68, 18, 34, 0.78);
+  box-shadow: 0 0 16px rgba(255, 102, 136, 0.32);
+}
+
+#hud .hud-depth.is-critical span {
+  color: #ff8ea6;
+  text-shadow: 0 0 12px rgba(255, 118, 148, 0.68);
+}
+
 @keyframes damageShake {
   0%, 100% { transform: translateX(0); }
   20% { transform: translateX(-5px); }

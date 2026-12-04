@@ -18,6 +18,7 @@ const PLAY_BOUNDS = {
 };
 
 const INTERACTION_KEYS = new Set(["e", " "]);
+const PULSE_KEYS = new Set(["f", "Enter"]);
 
 const SOLENOID_INITIAL_COMPONENTS = [
   { id: "coil-alpha", label: "COIL A", x: 0.22, y: 0.26, radius: 0.028, interactRadius: 0.115, phase: 0.4 },
@@ -53,7 +54,8 @@ const gameState = {
     approach: 0,
     chargeGlow: 0,
     feedbackTimer: 0,
-    pingHintTimer: 0
+    pingHintTimer: 0,
+    pulseGlowTimer: 0
   })),
   interaction: {
     targetId: null,
@@ -62,14 +64,21 @@ const gameState = {
     subReadyGlow: 0,
     subFlashTimer: 0,
     searchPingTimer: 0,
+    pulseCooldown: 0,
+    pulseBannerTimer: 0,
+    pulseBannerCount: 0,
+    pulseEmptyTimer: 0,
     hasInteracted: false
   }
 };
+
+const ACTIVE_PULSES = [];
 
 const pressedKeys = new Set();
 const heldInteractionKeys = new Set();
 const activeTouchPointers = new Map();
 const activeActionPointers = new Set();
+const activePulsePointers = new Set();
 const MOVEMENT_KEY_MAP = {
   ArrowLeft: "left",
   ArrowRight: "right",
@@ -85,6 +94,7 @@ const touchControlsElement = document.getElementById("touch-controls");
 const dpadButtons = Array.from(document.querySelectorAll(".dpad-btn[data-direction]"));
 const touchActionButton = document.getElementById("touch-action-button");
 const touchActionStateLabel = document.getElementById("touch-action-state");
+const touchPulseButton = document.getElementById("touch-pulse-button");
 
 let activeInputMode = window.matchMedia && window.matchMedia("(hover: none), (pointer: coarse)").matches
   ? "touch"
@@ -1911,12 +1921,72 @@ function triggerSolenoidInteraction() {
   return true;
 }
 
-function updateTouchControlsUI(target) {
+function findNearestEngagedCoil() {
+  const playerCenter = getPlayerScreenCenter(false);
+  let nearest = null;
+  let nearestDistance = Infinity;
+
+  for (const component of gameState.solenoids) {
+    if (!component.engaged) {
+      continue;
+    }
+    const metrics = getSolenoidScreenMetrics(component, false);
+    const distance = Math.hypot(playerCenter.x - metrics.x, playerCenter.y - metrics.y);
+    if (distance < nearestDistance) {
+      nearestDistance = distance;
+      nearest = component;
+    }
+  }
+
+  return nearest;
+}
+
+function triggerElectricalPulse() {
+  if (gameState.interaction.pulseCooldown > 0) {
+    return false;
+  }
+
+  const engagedCoils = gameState.solenoids.filter((component) => component.engaged);
+  if (engagedCoils.length === 0) {
+    gameState.interaction.pulseEmptyTimer = 0.85;
+    gameState.interaction.searchPingTimer = 0.38;
+    const closest = findNearestSolenoidComponent();
+    if (closest) {
+      closest.component.pingHintTimer = 0.5;
+    }
+    return false;
+  }
+
+  const targetedEngaged = engagedCoils.find((component) => component.id === gameState.interaction.targetId);
+  const originCoil = targetedEngaged || findNearestEngagedCoil() || engagedCoils[0];
+
+  originCoil.pulseGlowTimer = 0.55;
+  const originMetrics = getSolenoidScreenMetrics(originCoil);
+  spawnInteractionSparks(originMetrics.x, originMetrics.y, true);
+
+  ACTIVE_PULSES.push({
+    originId: originCoil.id,
+    coilIds: engagedCoils.map((component) => component.id),
+    elapsed: 0,
+    surgeDuration: engagedCoils.length > 1 ? 0.34 : 0.16,
+    duration: engagedCoils.length > 1 ? 1.15 : 0.72,
+    dischargedTargets: engagedCoils.length === 1
+  });
+
+  gameState.interaction.pulseCooldown = 0.28;
+  gameState.interaction.pulseBannerTimer = 1.1;
+  gameState.interaction.pulseBannerCount = engagedCoils.length;
+  gameState.interaction.subFlashTimer = 0.32;
+  gameState.interaction.hasInteracted = true;
+  return true;
+}
+
+function updateTouchControlsUI(target, engagedCount) {
   if (!touchActionButton || !touchActionStateLabel) {
     return;
   }
 
-  const stateKey = target ? `${target.id}:${target.engaged}` : "none";
+  const stateKey = target ? `${target.id}:${target.engaged}:${engagedCount}` : `none:${engagedCount}`;
   if (stateKey === lastTouchButtonStateKey) {
     return;
   }
@@ -1928,23 +1998,35 @@ function updateTouchControlsUI(target) {
     touchActionButton.classList.toggle("is-engaged", target.engaged);
     touchActionStateLabel.textContent = actionLabel;
     touchActionButton.setAttribute("aria-label", `${actionLabel} ${target.label}`);
+  } else if (engagedCount > 0) {
+    touchActionButton.classList.add("is-available", "is-engaged");
+    touchActionStateLabel.textContent = "PULSE";
+    touchActionButton.setAttribute("aria-label", "Send electrical pulse through engaged coils");
   } else {
     touchActionButton.classList.remove("is-available", "is-engaged");
     touchActionStateLabel.textContent = "STANDBY";
     touchActionButton.setAttribute("aria-label", "Engage or disengage nearby coil");
+  }
+
+  if (touchPulseButton) {
+    touchPulseButton.classList.toggle("is-ready", engagedCount > 0);
   }
 }
 
 function updateSolenoids(deltaSeconds) {
   const nearest = findNearestInteractableSolenoid();
   const playerCenter = getPlayerScreenCenter(false);
+  const engagedCount = gameState.solenoids.reduce((count, component) => count + (component.engaged ? 1 : 0), 0);
 
   gameState.interaction.targetId = nearest ? nearest.component.id : null;
   gameState.interaction.targetProximity = nearest ? nearest.proximity : 0;
-  updateTouchControlsUI(nearest ? nearest.component : null);
+  updateTouchControlsUI(nearest ? nearest.component : null, engagedCount);
   gameState.interaction.promptFlashTimer = Math.max(0, gameState.interaction.promptFlashTimer - deltaSeconds);
   gameState.interaction.subFlashTimer = Math.max(0, gameState.interaction.subFlashTimer - deltaSeconds);
   gameState.interaction.searchPingTimer = Math.max(0, gameState.interaction.searchPingTimer - deltaSeconds);
+  gameState.interaction.pulseCooldown = Math.max(0, gameState.interaction.pulseCooldown - deltaSeconds);
+  gameState.interaction.pulseBannerTimer = Math.max(0, gameState.interaction.pulseBannerTimer - deltaSeconds);
+  gameState.interaction.pulseEmptyTimer = Math.max(0, gameState.interaction.pulseEmptyTimer - deltaSeconds);
 
   const highlightBlend = 1 - Math.exp(-12 * deltaSeconds);
   const chargeBlend = 1 - Math.exp(-8 * deltaSeconds);
@@ -1966,6 +2048,31 @@ function updateSolenoids(deltaSeconds) {
     component.chargeGlow += (targetCharge - component.chargeGlow) * chargeBlend;
     component.feedbackTimer = Math.max(0, component.feedbackTimer - deltaSeconds);
     component.pingHintTimer = Math.max(0, component.pingHintTimer - deltaSeconds);
+    component.pulseGlowTimer = Math.max(0, component.pulseGlowTimer - deltaSeconds);
+  }
+
+  for (let i = ACTIVE_PULSES.length - 1; i >= 0; i -= 1) {
+    const pulse = ACTIVE_PULSES[i];
+    pulse.elapsed += deltaSeconds;
+
+    if (!pulse.dischargedTargets && pulse.elapsed >= pulse.surgeDuration) {
+      pulse.dischargedTargets = true;
+      for (const coilId of pulse.coilIds) {
+        if (coilId === pulse.originId) {
+          continue;
+        }
+        const coil = gameState.solenoids.find((item) => item.id === coilId);
+        if (coil) {
+          coil.pulseGlowTimer = 0.55;
+          const metrics = getSolenoidScreenMetrics(coil);
+          spawnInteractionSparks(metrics.x, metrics.y, true);
+        }
+      }
+    }
+
+    if (pulse.elapsed >= pulse.duration) {
+      ACTIVE_PULSES.splice(i, 1);
+    }
   }
 
   for (const spark of INTERACTION_SPARKS) {
@@ -2134,10 +2241,11 @@ function drawSolenoidComponent(component, time) {
   }
 
   // Ambient bioluminescent coil halo (bright aqua when engaged, faint cool slate when disengaged)
-  const auraRadius = radius * (1.5 + charge * 0.9 + highlight * 0.35);
+  const pulseFlash = component.pulseGlowTimer > 0 ? component.pulseGlowTimer / 0.55 : 0;
+  const auraRadius = radius * (1.5 + charge * 0.9 + highlight * 0.35 + pulseFlash * 0.75);
   const aura = context.createRadialGradient(x, y, radius * 0.2, x, y, auraRadius);
-  const auraAlpha = (0.08 + charge * 0.3 + highlight * 0.14) * pulse;
-  aura.addColorStop(0, isEngaged ? `rgba(128, 255, 226, ${auraAlpha})` : `rgba(82, 184, 206, ${auraAlpha})`);
+  const auraAlpha = Math.min(0.9, (0.08 + charge * 0.3 + highlight * 0.14) * pulse + pulseFlash * 0.45);
+  aura.addColorStop(0, isEngaged || pulseFlash > 0 ? `rgba(148, 255, 232, ${auraAlpha})` : `rgba(82, 184, 206, ${auraAlpha})`);
   aura.addColorStop(1, "rgba(0, 0, 0, 0)");
   context.fillStyle = aura;
   context.beginPath();
@@ -2474,8 +2582,143 @@ function drawMagneticFieldConnections(time) {
   }
 }
 
+function drawPulseShockwave(coil, localTime, duration) {
+  if (localTime < 0 || localTime > duration) {
+    return;
+  }
+
+  const progress = localTime / duration;
+  const eased = 1 - Math.pow(1 - progress, 2.2);
+  const { x, y, radius, interactRadius } = getSolenoidScreenMetrics(coil);
+  const waveRadius = radius * 1.1 + eased * (interactRadius * 1.35 - radius);
+  const alpha = (1 - progress) * 0.9;
+
+  context.save();
+  context.globalCompositeOperation = "screen";
+
+  // Soft outer electromagnetic corona ring
+  context.strokeStyle = `rgba(98, 248, 232, ${alpha * 0.42})`;
+  context.lineWidth = Math.max(4, viewWidth * 0.009 * (1 - progress * 0.55));
+  context.beginPath();
+  context.arc(x, y, waveRadius, 0, Math.PI * 2);
+  context.stroke();
+
+  // Sharp inner electric-white wavefront ring
+  context.strokeStyle = `rgba(226, 255, 251, ${alpha})`;
+  context.lineWidth = Math.max(1.5, viewWidth * 0.0028 * (1 - progress * 0.4));
+  context.beginPath();
+  context.arc(x, y, waveRadius, 0, Math.PI * 2);
+  context.stroke();
+
+  context.restore();
+}
+
+function drawElectricSurgeBolt(coilA, coilB, headProgress, alpha, seed, time) {
+  if (alpha <= 0.01 || headProgress <= 0.01) {
+    return;
+  }
+
+  const a = getSolenoidScreenMetrics(coilA);
+  const b = getSolenoidScreenMetrics(coilB);
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 2) {
+    return;
+  }
+
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const nx = -uy;
+  const ny = ux;
+  const steps = 12;
+  const clampedHead = Math.min(1, headProgress);
+  const maxStep = Math.max(1, Math.ceil(steps * clampedHead));
+
+  context.save();
+  context.globalCompositeOperation = "screen";
+  context.lineCap = "round";
+  context.lineJoin = "round";
+
+  const traceBolt = () => {
+    context.beginPath();
+    context.moveTo(a.x, a.y);
+    for (let i = 1; i <= maxStep; i += 1) {
+      const t = Math.min(clampedHead, i / steps);
+      const envelope = Math.sin(t * Math.PI);
+      const jitter = (Math.sin(i * 11.7 + time * 38 + seed * 3.1) + Math.cos(i * 5.3 - time * 27 + seed)) * 0.5;
+      const offset = jitter * dist * 0.032 * envelope;
+      const px = a.x + dx * t + nx * offset;
+      const py = a.y + dy * t + ny * offset;
+      context.lineTo(px, py);
+    }
+  };
+
+  // Outer electric arc glow
+  traceBolt();
+  context.strokeStyle = `rgba(116, 252, 238, ${alpha * 0.48})`;
+  context.lineWidth = Math.max(4.5, viewWidth * 0.0085);
+  context.stroke();
+
+  // Bright crackling core bolt
+  traceBolt();
+  context.strokeStyle = `rgba(238, 255, 252, ${alpha})`;
+  context.lineWidth = Math.max(1.6, viewWidth * 0.0028);
+  context.stroke();
+
+  // Leading surge head orb while traveling between coils
+  if (headProgress < 1) {
+    const headX = a.x + dx * clampedHead;
+    const headY = a.y + dy * clampedHead;
+    drawEnergyPacket(headX, headY, Math.max(3, viewWidth * 0.0052), alpha);
+  }
+
+  context.restore();
+}
+
+function drawElectricalPulses(time) {
+  for (const pulse of ACTIVE_PULSES) {
+    const origin = gameState.solenoids.find((item) => item.id === pulse.originId);
+    if (!origin) {
+      continue;
+    }
+
+    const targets = pulse.coilIds
+      .filter((id) => id !== pulse.originId)
+      .map((id) => gameState.solenoids.find((item) => item.id === id))
+      .filter(Boolean);
+
+    drawPulseShockwave(origin, pulse.elapsed, 0.68);
+
+    const surgeT = Math.min(1, pulse.elapsed / Math.max(0.01, pulse.surgeDuration));
+    const boltFade = pulse.elapsed <= pulse.surgeDuration
+      ? 1
+      : Math.max(0, 1 - (pulse.elapsed - pulse.surgeDuration) / 0.45);
+
+    targets.forEach((targetCoil, index) => {
+      drawElectricSurgeBolt(origin, targetCoil, surgeT, boltFade * 0.95, index + 1, time);
+      if (pulse.elapsed >= pulse.surgeDuration) {
+        drawPulseShockwave(targetCoil, pulse.elapsed - pulse.surgeDuration, 0.68);
+      }
+    });
+
+    // Secondary cross-network arc ripple between connected target coils
+    if (targets.length > 1 && pulse.elapsed >= pulse.surgeDuration) {
+      const rippleElapsed = pulse.elapsed - pulse.surgeDuration;
+      const rippleT = Math.min(1, rippleElapsed / 0.28);
+      const rippleAlpha = Math.max(0, 1 - rippleElapsed / 0.55) * 0.72;
+      for (let i = 0; i < targets.length; i += 1) {
+        for (let j = i + 1; j < targets.length; j += 1) {
+          drawElectricSurgeBolt(targets[i], targets[j], rippleT, rippleAlpha, i * 3 + j + 7, time);
+        }
+      }
+    }
+  }
+}
+
 function drawSolenoids(time) {
   drawMagneticFieldConnections(time);
+  drawElectricalPulses(time);
 
   const target = gameState.solenoids.find((item) => item.id === gameState.interaction.targetId);
   if (target) {
@@ -2490,16 +2733,31 @@ function drawSolenoids(time) {
 
 function drawInteractionStatusBanner(time) {
   const target = gameState.solenoids.find((item) => item.id === gameState.interaction.targetId);
+  const engagedCount = gameState.solenoids.reduce((count, component) => count + (component.engaged ? 1 : 0), 0);
   let fontSize = Math.max(10, Math.round(viewWidth * 0.0135));
   const bannerY = Math.max(6, PLAY_BOUNDS.top * viewHeight * 0.2);
   const interactHint = activeInputMode === "touch" ? "TAP ACTION" : "PRESS E OR SPACE";
+  const pulseHint = activeInputMode === "touch" ? "TAP ACTION / PULSE" : "PRESS F TO PULSE";
 
-  let statusText = `APPROACH A COIL · ${interactHint}`;
-  let dotColor = "rgba(108, 248, 227, 0.55)";
-  let borderAlpha = 0.28;
-  let bannerAlpha = gameState.interaction.hasInteracted ? 0.62 : 0.88;
+  let statusText = engagedCount > 0
+    ? `${engagedCount} COIL${engagedCount > 1 ? "S" : ""} ENGAGED · ${pulseHint}`
+    : `APPROACH A COIL · ${interactHint}`;
+  let dotColor = engagedCount > 0 ? "#7affea" : "rgba(108, 248, 227, 0.55)";
+  let borderAlpha = engagedCount > 0 ? 0.45 : 0.28;
+  let bannerAlpha = gameState.interaction.hasInteracted && engagedCount === 0 ? 0.62 : 0.88;
 
-  if (target) {
+  if (gameState.interaction.pulseBannerTimer > 0) {
+    const count = gameState.interaction.pulseBannerCount;
+    statusText = `PULSE SENT · ${count} COIL${count > 1 ? "S" : ""} ENERGIZED`;
+    dotColor = "#e8fffb";
+    borderAlpha = 0.88;
+    bannerAlpha = 0.98;
+  } else if (gameState.interaction.pulseEmptyTimer > 0) {
+    statusText = "NO ENGAGED COILS · ENGAGE A COIL FIRST";
+    dotColor = "#e8b48a";
+    borderAlpha = 0.58;
+    bannerAlpha = 0.94;
+  } else if (target) {
     const stateLabel = target.engaged ? "ENGAGED" : "DISENGAGED";
     statusText = `${target.label} (${stateLabel}) · ${interactHint}`;
     dotColor = target.engaged ? "#a8ffeb" : "#d89472";
@@ -2655,6 +2913,16 @@ function handleKeyDown(event) {
     return;
   }
 
+  if (PULSE_KEYS.has(normalizedKey)) {
+    event.preventDefault();
+    activeInputMode = "keyboard";
+    if (!event.repeat && !heldInteractionKeys.has(normalizedKey)) {
+      heldInteractionKeys.add(normalizedKey);
+      triggerElectricalPulse();
+    }
+    return;
+  }
+
   const action = MOVEMENT_KEY_MAP[normalizedKey];
   if (!action) {
     return;
@@ -2670,7 +2938,7 @@ function handleKeyDown(event) {
 function handleKeyUp(event) {
   const normalizedKey = normalizeControlKey(event);
 
-  if (INTERACTION_KEYS.has(normalizedKey)) {
+  if (INTERACTION_KEYS.has(normalizedKey) || PULSE_KEYS.has(normalizedKey)) {
     heldInteractionKeys.delete(normalizedKey);
     return;
   }
@@ -2719,6 +2987,9 @@ function handleTouchPointerEnd(event) {
   if (activeActionPointers.delete(event.pointerId) && activeActionPointers.size === 0 && touchActionButton) {
     touchActionButton.classList.remove("is-pressed");
   }
+  if (activePulsePointers.delete(event.pointerId) && activePulsePointers.size === 0 && touchPulseButton) {
+    touchPulseButton.classList.remove("is-pressed");
+  }
 }
 
 function preventTouchScroll(event) {
@@ -2753,7 +3024,25 @@ function initializeTouchControls() {
       if (!activeActionPointers.has(event.pointerId)) {
         activeActionPointers.add(event.pointerId);
         touchActionButton.classList.add("is-pressed");
-        triggerSolenoidInteraction();
+        if (findNearestInteractableSolenoid()) {
+          triggerSolenoidInteraction();
+        } else if (gameState.solenoids.some((component) => component.engaged)) {
+          triggerElectricalPulse();
+        } else {
+          triggerSolenoidInteraction();
+        }
+      }
+    });
+  }
+
+  if (touchPulseButton) {
+    touchPulseButton.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      activeInputMode = "touch";
+      if (!activePulsePointers.has(event.pointerId)) {
+        activePulsePointers.add(event.pointerId);
+        touchPulseButton.classList.add("is-pressed");
+        triggerElectricalPulse();
       }
     });
   }
@@ -2768,9 +3057,13 @@ function clearMovementKeys() {
   heldInteractionKeys.clear();
   activeTouchPointers.clear();
   activeActionPointers.clear();
+  activePulsePointers.clear();
   syncDpadVisualState();
   if (touchActionButton) {
     touchActionButton.classList.remove("is-pressed");
+  }
+  if (touchPulseButton) {
+    touchPulseButton.classList.remove("is-pressed");
   }
 }
 

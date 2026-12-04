@@ -10,12 +10,58 @@ if (!context) {
   throw new Error("Unable to initialize the 2D canvas context.");
 }
 
+const PLAY_BOUNDS = {
+  left: 0.05,
+  right: 0.95,
+  top: 0.065,
+  bottom: 0.815
+};
+
 const gameState = {
   score: 0,
   lives: 3,
   elapsedSeconds: 0,
-  lastFrameTime: 0
+  lastFrameTime: 0,
+  player: {
+    x: 0.5,
+    y: 0.48,
+    vx: 0,
+    vy: 0,
+    halfWidth: 0.036,
+    halfHeight: 0.026,
+    maxSpeed: 0.44,
+    acceleration: 14,
+    damping: 9,
+    facing: 1,
+    facingVisual: 1,
+    tilt: 0,
+    thrust: 0
+  }
 };
+
+const pressedKeys = new Set();
+const MOVEMENT_KEY_MAP = {
+  ArrowLeft: "left",
+  ArrowRight: "right",
+  ArrowUp: "up",
+  ArrowDown: "down",
+  a: "left",
+  d: "right",
+  w: "up",
+  s: "down"
+};
+
+const PLAYER_WAKE_BUBBLES = Array.from({ length: 14 }, () => ({
+  active: false,
+  x: 0,
+  y: 0,
+  vx: 0,
+  vy: 0,
+  radius: 1.5,
+  life: 0,
+  maxLife: 0.65
+}));
+let wakeSpawnCooldown = 0;
 
 let viewWidth = 0;
 let viewHeight = 0;
@@ -1350,6 +1396,346 @@ function drawBackground(time) {
   drawAtmosphericVignette();
 }
 
+function getMovementInput() {
+  const x = (pressedKeys.has("right") ? 1 : 0) - (pressedKeys.has("left") ? 1 : 0);
+  const y = (pressedKeys.has("down") ? 1 : 0) - (pressedKeys.has("up") ? 1 : 0);
+
+  if (x === 0 && y === 0) {
+    return { x: 0, y: 0 };
+  }
+
+  const magnitude = Math.hypot(x, y);
+  return { x: x / magnitude, y: y / magnitude };
+}
+
+function getPlayableLimits(player) {
+  return {
+    minX: PLAY_BOUNDS.left + player.halfWidth,
+    maxX: PLAY_BOUNDS.right - player.halfWidth,
+    minY: PLAY_BOUNDS.top + player.halfHeight,
+    maxY: PLAY_BOUNDS.bottom - player.halfHeight
+  };
+}
+
+function spawnWakeBubble(x, y, dirX) {
+  for (const bubble of PLAYER_WAKE_BUBBLES) {
+    if (!bubble.active) {
+      bubble.active = true;
+      bubble.x = x;
+      bubble.y = y + (Math.random() - 0.5) * 0.012;
+      bubble.vx = -dirX * (0.04 + Math.random() * 0.03);
+      bubble.vy = -0.025 - Math.random() * 0.03;
+      bubble.radius = 1.4 + Math.random() * 1.8;
+      bubble.life = 0;
+      bubble.maxLife = 0.45 + Math.random() * 0.35;
+      return;
+    }
+  }
+}
+
+function updatePlayer(deltaSeconds) {
+  const player = gameState.player;
+  const input = getMovementInput();
+  const hasInput = input.x !== 0 || input.y !== 0;
+  const aspect = viewWidth / Math.max(1, viewHeight);
+
+  const targetVx = input.x * player.maxSpeed;
+  const targetVy = input.y * player.maxSpeed * aspect;
+  const rate = (hasInput ? player.acceleration : player.damping) * deltaSeconds;
+  const blend = 1 - Math.exp(-rate);
+
+  player.vx += (targetVx - player.vx) * blend;
+  player.vy += (targetVy - player.vy) * blend;
+
+  if (!hasInput && Math.hypot(player.vx, player.vy) < 0.002) {
+    player.vx = 0;
+    player.vy = 0;
+  }
+
+  player.x += player.vx * deltaSeconds;
+  player.y += player.vy * deltaSeconds;
+
+  const limits = getPlayableLimits(player);
+  if (player.x <= limits.minX) {
+    player.x = limits.minX;
+    if (player.vx < 0) {
+      player.vx = 0;
+    }
+  } else if (player.x >= limits.maxX) {
+    player.x = limits.maxX;
+    if (player.vx > 0) {
+      player.vx = 0;
+    }
+  }
+
+  if (player.y <= limits.minY) {
+    player.y = limits.minY;
+    if (player.vy < 0) {
+      player.vy = 0;
+    }
+  } else if (player.y >= limits.maxY) {
+    player.y = limits.maxY;
+    if (player.vy > 0) {
+      player.vy = 0;
+    }
+  }
+
+  if (input.x > 0.05) {
+    player.facing = 1;
+  } else if (input.x < -0.05) {
+    player.facing = -1;
+  }
+
+  const visualBlend = 1 - Math.exp(-12 * deltaSeconds);
+  player.facingVisual += (player.facing - player.facingVisual) * visualBlend;
+
+  const normalizedVy = player.vy / Math.max(0.1, player.maxSpeed * aspect);
+  const targetTilt = Math.max(-0.26, Math.min(0.26, normalizedVy * 0.24 * player.facing));
+  player.tilt += (targetTilt - player.tilt) * visualBlend;
+
+  const speedMagnitude = Math.hypot(player.vx, player.vy / aspect);
+  player.thrust = Math.min(1, speedMagnitude / player.maxSpeed);
+
+  wakeSpawnCooldown -= deltaSeconds;
+  if (player.thrust > 0.18 && wakeSpawnCooldown <= 0) {
+    const tailX = player.x - player.facing * player.halfWidth * 0.92;
+    spawnWakeBubble(tailX, player.y, player.facing);
+    wakeSpawnCooldown = 0.085 - player.thrust * 0.035;
+  }
+
+  for (const bubble of PLAYER_WAKE_BUBBLES) {
+    if (!bubble.active) {
+      continue;
+    }
+    bubble.life += deltaSeconds;
+    if (bubble.life >= bubble.maxLife) {
+      bubble.active = false;
+      continue;
+    }
+    bubble.x += bubble.vx * deltaSeconds;
+    bubble.y += bubble.vy * deltaSeconds;
+  }
+}
+
+function drawPlayBounds() {
+  const left = PLAY_BOUNDS.left * viewWidth;
+  const right = PLAY_BOUNDS.right * viewWidth;
+  const top = PLAY_BOUNDS.top * viewHeight;
+  const bottom = PLAY_BOUNDS.bottom * viewHeight;
+  const width = right - left;
+  const height = bottom - top;
+  const cornerLen = Math.max(10, viewWidth * 0.024);
+
+  const player = gameState.player;
+  const limits = getPlayableLimits(player);
+  const proximityThreshold = 0.025;
+  const nearLeft = Math.max(0, 1 - (player.x - limits.minX) / proximityThreshold);
+  const nearRight = Math.max(0, 1 - (limits.maxX - player.x) / proximityThreshold);
+  const nearTop = Math.max(0, 1 - (player.y - limits.minY) / proximityThreshold);
+  const nearBottom = Math.max(0, 1 - (limits.maxY - player.y) / proximityThreshold);
+
+  context.save();
+
+  // Subtle dashed perimeter indicating playable movement area
+  context.setLineDash([Math.max(4, viewWidth * 0.007), Math.max(6, viewWidth * 0.01)]);
+  context.strokeStyle = "rgba(108, 248, 227, 0.14)";
+  context.lineWidth = 1;
+  context.strokeRect(left, top, width, height);
+  context.setLineDash([]);
+
+  // Highlight individual boundary edges when the player approaches them
+  const edgeHighlights = [
+    { strength: nearLeft, x1: left, y1: top, x2: left, y2: bottom },
+    { strength: nearRight, x1: right, y1: top, x2: right, y2: bottom },
+    { strength: nearTop, x1: left, y1: top, x2: right, y2: top },
+    { strength: nearBottom, x1: left, y1: bottom, x2: right, y2: bottom }
+  ];
+
+  for (const edge of edgeHighlights) {
+    if (edge.strength <= 0.02) {
+      continue;
+    }
+    context.strokeStyle = `rgba(124, 255, 236, ${0.15 + edge.strength * 0.45})`;
+    context.lineWidth = 1.5 + edge.strength * 1.2;
+    context.beginPath();
+    context.moveTo(edge.x1, edge.y1);
+    context.lineTo(edge.x2, edge.y2);
+    context.stroke();
+  }
+
+  // Crisp glowing L-brackets at all four corners
+  context.strokeStyle = "rgba(124, 255, 236, 0.5)";
+  context.lineWidth = Math.max(1.5, viewWidth * 0.0024);
+  context.lineCap = "round";
+  context.beginPath();
+  // Top-left
+  context.moveTo(left, top + cornerLen);
+  context.lineTo(left, top);
+  context.lineTo(left + cornerLen, top);
+  // Top-right
+  context.moveTo(right - cornerLen, top);
+  context.lineTo(right, top);
+  context.lineTo(right, top + cornerLen);
+  // Bottom-left
+  context.moveTo(left, bottom - cornerLen);
+  context.lineTo(left, bottom);
+  context.lineTo(left + cornerLen, bottom);
+  // Bottom-right
+  context.moveTo(right - cornerLen, bottom);
+  context.lineTo(right, bottom);
+  context.lineTo(right, bottom - cornerLen);
+  context.stroke();
+
+  context.restore();
+}
+
+function drawPlayerWake() {
+  context.save();
+  for (const bubble of PLAYER_WAKE_BUBBLES) {
+    if (!bubble.active) {
+      continue;
+    }
+    const progress = bubble.life / bubble.maxLife;
+    const alpha = (1 - progress) * 0.52;
+    const bx = bubble.x * viewWidth;
+    const by = bubble.y * viewHeight;
+    const r = bubble.radius * Math.min(1.2, Math.max(0.75, viewWidth / 760)) * (1 + progress * 0.35);
+
+    context.strokeStyle = `rgba(170, 255, 244, ${alpha})`;
+    context.lineWidth = 1;
+    context.beginPath();
+    context.arc(bx, by, r, 0, Math.PI * 2);
+    context.stroke();
+
+    context.fillStyle = `rgba(220, 255, 252, ${alpha * 0.8})`;
+    context.beginPath();
+    context.arc(bx - r * 0.28, by - r * 0.28, Math.max(0.6, r * 0.24), 0, Math.PI * 2);
+    context.fill();
+  }
+  context.restore();
+}
+
+function drawPlayer(time) {
+  const player = gameState.player;
+  const hoverOffset = Math.sin(time * 2.6) * viewHeight * 0.005 * (1 - player.thrust * 0.65);
+  const px = player.x * viewWidth;
+  const py = player.y * viewHeight + hoverOffset;
+  const w = player.halfWidth * viewWidth;
+  const h = player.halfHeight * viewHeight;
+
+  drawPlayerWake();
+
+  context.save();
+  context.translate(px, py);
+  const flipScale = Math.abs(player.facingVisual) < 0.12 ? (player.facingVisual >= 0 ? 0.12 : -0.12) : player.facingVisual;
+  context.scale(flipScale, 1);
+  context.rotate(player.tilt);
+
+  // Soft bioluminescent submersible aura
+  const aura = context.createRadialGradient(0, 0, w * 0.15, 0, 0, w * 1.45);
+  aura.addColorStop(0, `rgba(104, 255, 232, ${0.22 + player.thrust * 0.12})`);
+  aura.addColorStop(1, "rgba(0, 0, 0, 0)");
+  context.fillStyle = aura;
+  context.beginPath();
+  context.arc(0, 0, w * 1.45, 0, Math.PI * 2);
+  context.fill();
+
+  // Rear propulsion glow
+  const plumeLen = w * (0.42 + player.thrust * 0.55 + Math.sin(time * 18) * 0.06);
+  const thrusterGlow = context.createRadialGradient(-w * 0.92, 0, 1, -w * 0.92, 0, plumeLen);
+  thrusterGlow.addColorStop(0, `rgba(182, 255, 246, ${0.55 + player.thrust * 0.35})`);
+  thrusterGlow.addColorStop(0.45, `rgba(74, 238, 214, ${0.25 + player.thrust * 0.25})`);
+  thrusterGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+  context.fillStyle = thrusterGlow;
+  context.beginPath();
+  context.ellipse(-w * 1.05, 0, plumeLen, h * 0.36, 0, 0, Math.PI * 2);
+  context.fill();
+
+  // Dorsal & ventral stabilizer fins
+  context.fillStyle = "#177e8a";
+  context.beginPath();
+  context.moveTo(-w * 0.35, -h * 0.52);
+  context.lineTo(-w * 0.72, -h * 1.05);
+  context.lineTo(-w * 0.05, -h * 0.62);
+  context.closePath();
+  context.fill();
+
+  context.beginPath();
+  context.moveTo(-w * 0.35, h * 0.52);
+  context.lineTo(-w * 0.68, h * 0.96);
+  context.lineTo(-w * 0.05, h * 0.6);
+  context.closePath();
+  context.fill();
+
+  // Main streamlined submarine hull
+  const hullGrad = context.createLinearGradient(-w, -h, w, h);
+  hullGrad.addColorStop(0, "#124c5c");
+  hullGrad.addColorStop(0.55, "#229c9c");
+  hullGrad.addColorStop(1, "#6cf8e3");
+  context.fillStyle = hullGrad;
+  context.strokeStyle = "#9effef";
+  context.lineWidth = Math.max(1.3, viewWidth * 0.002);
+
+  context.beginPath();
+  context.moveTo(w, 0);
+  context.bezierCurveTo(w * 0.92, -h * 0.85, -w * 0.35, -h * 0.92, -w * 0.92, -h * 0.34);
+  context.lineTo(-w * 0.92, h * 0.34);
+  context.bezierCurveTo(-w * 0.35, h * 0.92, w * 0.92, h * 0.85, w, 0);
+  context.closePath();
+  context.fill();
+  context.stroke();
+
+  // Luminous glass canopy dome
+  const canopyGrad = context.createRadialGradient(w * 0.35, -h * 0.16, 1, w * 0.28, -h * 0.08, w * 0.42);
+  canopyGrad.addColorStop(0, "#e6fffb");
+  canopyGrad.addColorStop(0.5, "#6ff5df");
+  canopyGrad.addColorStop(1, "#166f7d");
+  context.fillStyle = canopyGrad;
+  context.beginPath();
+  context.ellipse(w * 0.28, -h * 0.04, w * 0.34, h * 0.42, 0, 0, Math.PI * 2);
+  context.fill();
+
+  // Hull bioluminescent accent stripe
+  context.strokeStyle = "rgba(180, 255, 244, 0.85)";
+  context.lineWidth = Math.max(1.2, h * 0.12);
+  context.lineCap = "round";
+  context.beginPath();
+  context.moveTo(-w * 0.65, h * 0.16);
+  context.lineTo(-w * 0.15, h * 0.16);
+  context.stroke();
+
+  context.restore();
+}
+
+function handleKeyDown(event) {
+  if (event.ctrlKey || event.metaKey || event.altKey) {
+    return;
+  }
+
+  const normalizedKey = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  const action = MOVEMENT_KEY_MAP[normalizedKey];
+  if (!action) {
+    return;
+  }
+
+  if (event.key.startsWith("Arrow")) {
+    event.preventDefault();
+  }
+  pressedKeys.add(action);
+}
+
+function handleKeyUp(event) {
+  const normalizedKey = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  const action = MOVEMENT_KEY_MAP[normalizedKey];
+  if (action) {
+    pressedKeys.delete(action);
+  }
+}
+
+function clearMovementKeys() {
+  pressedKeys.clear();
+}
+
 function animate(timestamp) {
   const deltaSeconds = gameState.lastFrameTime
     ? Math.min(0.1, Math.max(0, (timestamp - gameState.lastFrameTime) / 1000))
@@ -1357,10 +1743,21 @@ function animate(timestamp) {
   gameState.lastFrameTime = timestamp;
   gameState.elapsedSeconds += deltaSeconds;
 
+  updatePlayer(deltaSeconds);
   drawBackground(gameState.elapsedSeconds);
+  drawPlayBounds();
+  drawPlayer(gameState.elapsedSeconds);
   window.requestAnimationFrame(animate);
 }
 
+window.addEventListener("keydown", handleKeyDown);
+window.addEventListener("keyup", handleKeyUp);
+window.addEventListener("blur", clearMovementKeys);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    clearMovementKeys();
+  }
+});
 window.addEventListener("resize", resizeCanvas);
 resizeCanvas();
 window.requestAnimationFrame(animate);

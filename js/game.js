@@ -17,6 +17,15 @@ const PLAY_BOUNDS = {
   bottom: 0.815
 };
 
+const INTERACTION_KEYS = new Set(["e", " "]);
+
+const SOLENOID_INITIAL_COMPONENTS = [
+  { id: "coil-alpha", label: "COIL A", x: 0.22, y: 0.26, radius: 0.028, interactRadius: 0.115, phase: 0.4 },
+  { id: "coil-beta", label: "COIL B", x: 0.78, y: 0.26, radius: 0.028, interactRadius: 0.115, phase: 1.9 },
+  { id: "coil-gamma", label: "COIL C", x: 0.26, y: 0.64, radius: 0.028, interactRadius: 0.115, phase: 3.4 },
+  { id: "coil-delta", label: "COIL D", x: 0.74, y: 0.64, radius: 0.028, interactRadius: 0.115, phase: 4.9 }
+];
+
 const gameState = {
   score: 0,
   lives: 3,
@@ -36,6 +45,18 @@ const gameState = {
     facingVisual: 1,
     tilt: 0,
     thrust: 0
+  },
+  solenoids: SOLENOID_INITIAL_COMPONENTS.map((component) => ({
+    ...component,
+    active: false,
+    highlight: 0,
+    chargeGlow: 0,
+    feedbackTimer: 0
+  })),
+  interaction: {
+    targetId: null,
+    targetProximity: 0,
+    promptFlashTimer: 0
   }
 };
 
@@ -1615,9 +1636,14 @@ function drawPlayerWake() {
   context.restore();
 }
 
+function getPlayerHoverOffset(time) {
+  const player = gameState.player;
+  return Math.sin(time * 2.6) * viewHeight * 0.005 * (1 - player.thrust * 0.65);
+}
+
 function drawPlayer(time) {
   const player = gameState.player;
-  const hoverOffset = Math.sin(time * 2.6) * viewHeight * 0.005 * (1 - player.thrust * 0.65);
+  const hoverOffset = getPlayerHoverOffset(time);
   const px = player.x * viewWidth;
   const py = player.y * viewHeight + hoverOffset;
   const w = player.halfWidth * viewWidth;
@@ -1707,12 +1733,382 @@ function drawPlayer(time) {
   context.restore();
 }
 
+function getSolenoidScreenMetrics(component, includeBob = true) {
+  const bobOffset = includeBob
+    ? Math.sin(gameState.elapsedSeconds * 1.6 + component.phase) * viewHeight * 0.004
+    : 0;
+  return {
+    x: component.x * viewWidth,
+    y: component.y * viewHeight + bobOffset,
+    radius: Math.max(12, component.radius * viewWidth),
+    interactRadius: Math.max(40, component.interactRadius * viewWidth)
+  };
+}
+
+function getPlayerScreenCenter(includeHover = false) {
+  const hoverOffset = includeHover ? getPlayerHoverOffset(gameState.elapsedSeconds) : 0;
+  return {
+    x: gameState.player.x * viewWidth,
+    y: gameState.player.y * viewHeight + hoverOffset
+  };
+}
+
+function findNearestInteractableSolenoid() {
+  const playerCenter = getPlayerScreenCenter(false);
+  let nearest = null;
+
+  for (const component of gameState.solenoids) {
+    const metrics = getSolenoidScreenMetrics(component, false);
+    const distance = Math.hypot(playerCenter.x - metrics.x, playerCenter.y - metrics.y);
+    if (distance <= metrics.interactRadius && (!nearest || distance < nearest.distance)) {
+      nearest = {
+        component,
+        distance,
+        maxDistance: metrics.interactRadius,
+        proximity: Math.max(0, Math.min(1, 1 - distance / metrics.interactRadius))
+      };
+    }
+  }
+
+  return nearest;
+}
+
+function triggerSolenoidInteraction() {
+  const match = findNearestInteractableSolenoid();
+  if (!match) {
+    return false;
+  }
+
+  const { component } = match;
+  component.active = !component.active;
+  component.feedbackTimer = 0.45;
+  gameState.interaction.promptFlashTimer = 0.28;
+  return true;
+}
+
+function updateSolenoids(deltaSeconds) {
+  const nearest = findNearestInteractableSolenoid();
+  gameState.interaction.targetId = nearest ? nearest.component.id : null;
+  gameState.interaction.targetProximity = nearest ? nearest.proximity : 0;
+  gameState.interaction.promptFlashTimer = Math.max(0, gameState.interaction.promptFlashTimer - deltaSeconds);
+
+  const highlightBlend = 1 - Math.exp(-12 * deltaSeconds);
+  const chargeBlend = 1 - Math.exp(-8 * deltaSeconds);
+
+  for (const component of gameState.solenoids) {
+    const isTarget = component.id === gameState.interaction.targetId;
+    const targetHighlight = isTarget ? 1 : 0;
+    const targetCharge = component.active ? 1 : 0;
+
+    component.highlight += (targetHighlight - component.highlight) * highlightBlend;
+    component.chargeGlow += (targetCharge - component.chargeGlow) * chargeBlend;
+    component.feedbackTimer = Math.max(0, component.feedbackTimer - deltaSeconds);
+  }
+}
+
+function drawRoundedRectPath(x, y, width, height, radius) {
+  const r = Math.min(radius, width * 0.5, height * 0.5);
+  context.beginPath();
+  context.moveTo(x + r, y);
+  context.lineTo(x + width - r, y);
+  context.quadraticCurveTo(x + width, y, x + width, y + r);
+  context.lineTo(x + width, y + height - r);
+  context.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
+  context.lineTo(x + r, y + height);
+  context.quadraticCurveTo(x, y + height, x, y + height - r);
+  context.lineTo(x, y + r);
+  context.quadraticCurveTo(x, y, x + r, y);
+  context.closePath();
+}
+
+function drawInteractionTether(playerPos, targetComponent, time) {
+  const targetMetrics = getSolenoidScreenMetrics(targetComponent);
+  const dx = targetMetrics.x - playerPos.x;
+  const dy = targetMetrics.y - playerPos.y;
+  const dist = Math.hypot(dx, dy);
+
+  if (dist < 1) {
+    return;
+  }
+
+  const startOffset = Math.min(dist * 0.4, gameState.player.halfWidth * viewWidth * 0.9);
+  const endOffset = Math.min(dist * 0.4, targetMetrics.radius * 1.15);
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const x1 = playerPos.x + ux * startOffset;
+  const y1 = playerPos.y + uy * startOffset;
+  const x2 = targetMetrics.x - ux * endOffset;
+  const y2 = targetMetrics.y - uy * endOffset;
+
+  const pulse = 0.45 + 0.35 * Math.sin(time * 6);
+  const flashBoost = gameState.interaction.promptFlashTimer > 0 ? 0.35 : 0;
+
+  context.save();
+  context.strokeStyle = targetComponent.active
+    ? `rgba(148, 255, 224, ${Math.min(0.95, 0.42 + pulse * 0.3 + flashBoost)})`
+    : `rgba(116, 248, 255, ${Math.min(0.95, 0.38 + pulse * 0.3 + flashBoost)})`;
+  context.lineWidth = Math.max(1.5, viewWidth * 0.0024);
+  context.setLineDash([Math.max(4, viewWidth * 0.006), Math.max(5, viewWidth * 0.008)]);
+  context.lineDashOffset = -time * 28;
+  context.beginPath();
+  context.moveTo(x1, y1);
+  context.lineTo(x2, y2);
+  context.stroke();
+  context.setLineDash([]);
+  context.restore();
+}
+
+function drawSolenoidComponent(component, time) {
+  const { x, y, radius, interactRadius } = getSolenoidScreenMetrics(component);
+  const isTarget = component.id === gameState.interaction.targetId;
+  const highlight = component.highlight;
+  const charge = component.chargeGlow;
+  const pulse = 0.72 + 0.28 * Math.sin(time * 2.4 + component.phase);
+
+  context.save();
+
+  // Subtle proximity field boundary when idle, brightening clearly when in range
+  context.save();
+  context.translate(x, y);
+  context.rotate(highlight > 0.02 ? time * 0.45 * highlight : 0);
+  const ringAlpha = 0.07 + highlight * (0.24 + 0.14 * pulse);
+  context.strokeStyle = component.active
+    ? `rgba(130, 255, 226, ${ringAlpha})`
+    : `rgba(108, 248, 227, ${ringAlpha})`;
+  context.lineWidth = Math.max(1.1, viewWidth * (0.0014 + highlight * 0.0009));
+  context.setLineDash([Math.max(5, viewWidth * 0.009), Math.max(6, viewWidth * 0.011)]);
+  context.beginPath();
+  context.arc(0, 0, interactRadius, 0, Math.PI * 2);
+  context.stroke();
+  context.setLineDash([]);
+  context.restore();
+
+  // Local activation feedback ring (short, self-contained response)
+  if (component.feedbackTimer > 0) {
+    const progress = 1 - component.feedbackTimer / 0.45;
+    const ringRadius = radius * (1.15 + progress * 1.55);
+    const ringAlpha = (1 - progress) * 0.85;
+    context.strokeStyle = component.active
+      ? `rgba(162, 255, 232, ${ringAlpha})`
+      : `rgba(124, 224, 255, ${ringAlpha})`;
+    context.lineWidth = Math.max(1.6, viewWidth * 0.0032 * (1 - progress * 0.5));
+    context.beginPath();
+    context.arc(x, y, ringRadius, 0, Math.PI * 2);
+    context.stroke();
+  }
+
+  // Ambient bioluminescent coil halo
+  const auraRadius = radius * (1.75 + charge * 0.55 + highlight * 0.35);
+  const aura = context.createRadialGradient(x, y, radius * 0.2, x, y, auraRadius);
+  const auraAlpha = (0.14 + charge * 0.24 + highlight * 0.14) * pulse;
+  aura.addColorStop(0, component.active ? `rgba(128, 255, 226, ${auraAlpha})` : `rgba(82, 220, 240, ${auraAlpha})`);
+  aura.addColorStop(1, "rgba(0, 0, 0, 0)");
+  context.fillStyle = aura;
+  context.beginPath();
+  context.arc(x, y, auraRadius, 0, Math.PI * 2);
+  context.fill();
+
+  // Underwater housing frame & end-caps
+  const bodyW = radius * 1.48;
+  const bodyH = radius * 1.12;
+  const housingGrad = context.createLinearGradient(x - bodyW * 0.5, y - bodyH * 0.5, x + bodyW * 0.5, y + bodyH * 0.5);
+  housingGrad.addColorStop(0, "#0b3a4a");
+  housingGrad.addColorStop(0.5, "#11596b");
+  housingGrad.addColorStop(1, "#082d3b");
+
+  context.fillStyle = housingGrad;
+  context.strokeStyle = isTarget
+    ? "#b6ffe8"
+    : component.active
+      ? "#6cf8e3"
+      : "rgba(108, 248, 227, 0.52)";
+  context.lineWidth = Math.max(1.4, viewWidth * (isTarget ? 0.0028 : 0.002));
+  drawRoundedRectPath(x - bodyW * 0.5, y - bodyH * 0.5, bodyW, bodyH, radius * 0.26);
+  context.fill();
+  context.stroke();
+
+  // Central magnetic core shaft
+  const coreH = bodyH * 0.38;
+  const coreGrad = context.createLinearGradient(x - bodyW * 0.42, y, x + bodyW * 0.42, y);
+  coreGrad.addColorStop(0, "#124c5c");
+  coreGrad.addColorStop(0.5, component.active ? "#9effef" : "#42c8d4");
+  coreGrad.addColorStop(1, "#124c5c");
+  context.fillStyle = coreGrad;
+  drawRoundedRectPath(x - bodyW * 0.42, y - coreH * 0.5, bodyW * 0.84, coreH, coreH * 0.4);
+  context.fill();
+
+  // Helical solenoid windings
+  const turns = 5;
+  const coilSpan = bodyW * 0.64;
+  const startX = x - coilSpan * 0.5;
+  const coilTop = y - bodyH * 0.36;
+  const coilBottom = y + bodyH * 0.36;
+
+  context.lineCap = "round";
+  for (let i = 0; i < turns; i += 1) {
+    const turnX = startX + (i / (turns - 1)) * coilSpan;
+    const wireGlow = 0.48 + charge * 0.45 + highlight * 0.15;
+
+    context.strokeStyle = component.active
+      ? `rgba(170, 255, 236, ${Math.min(1, wireGlow)})`
+      : `rgba(242, 168, 114, ${0.72 + highlight * 0.24})`;
+    context.lineWidth = Math.max(2, radius * 0.17);
+    context.beginPath();
+    context.moveTo(turnX - radius * 0.06, coilTop);
+    context.lineTo(turnX + radius * 0.06, coilBottom);
+    context.stroke();
+
+    context.strokeStyle = component.active
+      ? `rgba(232, 255, 250, ${0.4 + charge * 0.5})`
+      : `rgba(255, 224, 178, ${0.32 + highlight * 0.28})`;
+    context.lineWidth = Math.max(1, radius * 0.065);
+    context.beginPath();
+    context.moveTo(turnX - radius * 0.03, coilTop + bodyH * 0.1);
+    context.lineTo(turnX + radius * 0.03, coilBottom - bodyH * 0.1);
+    context.stroke();
+  }
+
+  // Status indicator node at top of housing
+  const ledY = y - bodyH * 0.5;
+  const ledRadius = Math.max(2.6, radius * 0.15);
+  context.fillStyle = component.active ? "#a8ffeb" : isTarget ? "#6cf8e3" : "#3a8999";
+  context.beginPath();
+  context.arc(x, ledY, ledRadius, 0, Math.PI * 2);
+  context.fill();
+
+  // Target lock-on corner brackets when interaction is available
+  if (highlight > 0.05) {
+    const bracketRadius = radius * (1.16 - highlight * 0.12);
+    const bracketLen = radius * 0.34;
+    const alpha = Math.min(1, highlight * (0.78 + 0.22 * pulse));
+    context.strokeStyle = component.active
+      ? `rgba(182, 255, 232, ${alpha})`
+      : `rgba(116, 252, 234, ${alpha})`;
+    context.lineWidth = Math.max(1.6, viewWidth * 0.0026);
+    context.lineCap = "round";
+
+    const corners = [
+      [-1, -1],
+      [1, -1],
+      [-1, 1],
+      [1, 1]
+    ];
+    for (const [sx, sy] of corners) {
+      const cx = x + sx * bracketRadius;
+      const cy = y + sy * bracketRadius;
+      context.beginPath();
+      context.moveTo(cx - sx * bracketLen, cy);
+      context.lineTo(cx, cy);
+      context.lineTo(cx, cy - sy * bracketLen);
+      context.stroke();
+    }
+  }
+
+  context.restore();
+}
+
+function drawSolenoids(time) {
+  const target = gameState.solenoids.find((item) => item.id === gameState.interaction.targetId);
+  if (target) {
+    drawInteractionTether(getPlayerScreenCenter(true), target, time);
+  }
+
+  for (const component of gameState.solenoids) {
+    drawSolenoidComponent(component, time);
+  }
+}
+
+function drawInteractionPrompt(time) {
+  const target = gameState.solenoids.find((item) => item.id === gameState.interaction.targetId);
+  if (!target || target.highlight < 0.12) {
+    return;
+  }
+
+  const { x, y, radius } = getSolenoidScreenMetrics(target);
+  const bob = Math.sin(time * 4.2) * Math.max(1.5, viewHeight * 0.003);
+  const flashScale = gameState.interaction.promptFlashTimer > 0 ? 1.07 : 1;
+  const fontSize = Math.max(11, Math.round(viewWidth * 0.0155));
+  const actionLabel = target.active ? "DISENGAGE" : "ENGAGE";
+  const keyText = "E / SPACE";
+
+  context.save();
+  context.font = `700 ${fontSize}px "Trebuchet MS", "Segoe UI", sans-serif`;
+  context.textBaseline = "middle";
+
+  const keyWidth = context.measureText(keyText).width + fontSize * 0.9;
+  const actionWidth = context.measureText(`${target.label} · ${actionLabel}`).width;
+  const gap = fontSize * 0.55;
+  const padX = fontSize * 0.65;
+  const pillW = padX * 2 + keyWidth + gap + actionWidth;
+  const pillH = Math.max(24, fontSize * 1.95);
+
+  const margin = Math.max(8, viewWidth * 0.012);
+  let pillX = x - pillW * 0.5;
+  pillX = Math.max(margin, Math.min(viewWidth - pillW - margin, pillX));
+
+  let pillY = y - radius * 1.45 - pillH + bob;
+  if (pillY < margin) {
+    pillY = y + radius * 1.45 - bob;
+  }
+
+  const centerX = pillX + pillW * 0.5;
+  const centerY = pillY + pillH * 0.5;
+  context.globalAlpha = Math.min(1, target.highlight * 1.15);
+  context.translate(centerX, centerY);
+  context.scale(flashScale, flashScale);
+  context.translate(-centerX, -centerY);
+
+  // Prompt backdrop pill
+  context.fillStyle = "rgba(3, 24, 36, 0.92)";
+  context.strokeStyle = target.active ? "rgba(154, 255, 228, 0.9)" : "rgba(108, 248, 227, 0.85)";
+  context.lineWidth = Math.max(1.2, viewWidth * 0.002);
+  drawRoundedRectPath(pillX, pillY, pillW, pillH, pillH * 0.45);
+  context.fill();
+  context.stroke();
+
+  // Keycap badge
+  const keyX = pillX + padX;
+  const keyY = pillY + pillH * 0.16;
+  const keyH = pillH * 0.68;
+  context.fillStyle = target.active ? "rgba(108, 248, 227, 0.24)" : "rgba(66, 212, 224, 0.2)";
+  context.strokeStyle = "rgba(182, 255, 232, 0.78)";
+  context.lineWidth = 1;
+  drawRoundedRectPath(keyX, keyY, keyWidth, keyH, keyH * 0.32);
+  context.fill();
+  context.stroke();
+
+  context.fillStyle = "#e8fffb";
+  context.textAlign = "center";
+  context.fillText(keyText, keyX + keyWidth * 0.5, pillY + pillH * 0.52);
+
+  // Component + action label
+  context.fillStyle = target.active ? "#b6ffe8" : "#6cf8e3";
+  context.textAlign = "left";
+  context.fillText(`${target.label} · ${actionLabel}`, keyX + keyWidth + gap, pillY + pillH * 0.52);
+
+  context.restore();
+}
+
 function handleKeyDown(event) {
   if (event.ctrlKey || event.metaKey || event.altKey) {
     return;
   }
 
-  const normalizedKey = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  const isSpaceKey = event.code === "Space" || event.key === " ";
+  const normalizedKey = isSpaceKey
+    ? " "
+    : event.key.length === 1
+      ? event.key.toLowerCase()
+      : event.key;
+
+  if (INTERACTION_KEYS.has(normalizedKey)) {
+    event.preventDefault();
+    if (!event.repeat) {
+      triggerSolenoidInteraction();
+    }
+    return;
+  }
+
   const action = MOVEMENT_KEY_MAP[normalizedKey];
   if (!action) {
     return;
@@ -1744,9 +2140,12 @@ function animate(timestamp) {
   gameState.elapsedSeconds += deltaSeconds;
 
   updatePlayer(deltaSeconds);
+  updateSolenoids(deltaSeconds);
   drawBackground(gameState.elapsedSeconds);
   drawPlayBounds();
+  drawSolenoids(gameState.elapsedSeconds);
   drawPlayer(gameState.elapsedSeconds);
+  drawInteractionPrompt(gameState.elapsedSeconds);
   window.requestAnimationFrame(animate);
 }
 

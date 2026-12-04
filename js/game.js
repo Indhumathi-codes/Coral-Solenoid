@@ -130,6 +130,7 @@ const gameState = {
   lives: 3,
   timeRemaining: LEVEL_CONFIGS[1].timeLimitSeconds,
   successTransitionTimer: 0,
+  successTransitionDuration: 1.35,
   levelIntroTimer: 0,
   levelIntroDuration: 2.1,
   barrierElapsed: 0,
@@ -200,6 +201,7 @@ const gameState = {
   rhythm: {
     phase: 0,
     inWindow: false,
+    windowConsumed: false,
     hitsCompleted: 0,
     requiredHits: 2,
     missFlashTimer: 0,
@@ -2620,12 +2622,17 @@ function updateRhythmSequence(deltaSeconds) {
     rhythm.phase = (rhythm.phase + deltaSeconds / levelConfig.rhythmCycleSeconds) % 1;
     rhythm.inWindow = rhythm.phase >= levelConfig.rhythmWindowStart && rhythm.phase <= levelConfig.rhythmWindowEnd;
 
+    if (!rhythm.inWindow) {
+      rhythm.windowConsumed = false;
+    }
+
     if (!rhythm.wasInWindowLastFrame && rhythm.inWindow && isTargetCombinationMatched()) {
       playSoundEffect("beat_open");
     }
     rhythm.wasInWindowLastFrame = rhythm.inWindow;
   } else {
     rhythm.inWindow = false;
+    rhythm.windowConsumed = false;
     rhythm.wasInWindowLastFrame = false;
   }
 
@@ -2642,7 +2649,7 @@ function updateRhythmSequence(deltaSeconds) {
 
   const comboReady = isTargetCombinationMatched();
   const isTouch = activeInputMode === "touch";
-  const inWindowNow = comboReady && rhythm.inWindow;
+  const inWindowNow = comboReady && rhythm.inWindow && !rhythm.windowConsumed;
   const isMiss = rhythm.missFlashTimer > 0;
   const isHit = rhythm.hitFlashTimer > 0;
   const uiKey = `${rhythm.hitsCompleted}:${rhythm.requiredHits}:${inWindowNow}:${isMiss}:${isHit}:${comboReady}:${isTouch}`;
@@ -2734,6 +2741,12 @@ function triggerElectricalPulse() {
       return false;
     }
 
+    if (gameState.rhythm.windowConsumed) {
+      gameState.interaction.pulseBannerTag = "WAIT FOR NEXT BEAT";
+      return false;
+    }
+
+    gameState.rhythm.windowConsumed = true;
     gameState.rhythm.hitsCompleted += 1;
     gameState.rhythm.hitFlashTimer = 0.65;
 
@@ -2753,7 +2766,8 @@ function triggerElectricalPulse() {
     gameState.tutorial.completed = true;
     gameState.tutorial.step = 4;
     gameState.phase = "transition_success";
-    gameState.successTransitionTimer = Math.max(1.35, surgeDuration + 0.65);
+    gameState.successTransitionDuration = Math.max(1.35, surgeDuration + 0.65);
+    gameState.successTransitionTimer = gameState.successTransitionDuration;
     playSoundEffect("unlock");
     syncHud();
     return true;
@@ -2889,10 +2903,21 @@ function loadLevel(levelNumber, options = {}) {
   gameState.lives = 3;
   gameState.timeRemaining = config.timeLimitSeconds;
   gameState.successTransitionTimer = 0;
+  gameState.successTransitionDuration = 1.35;
   gameState.levelIntroDuration = 2.1;
   gameState.levelIntroTimer = gameState.levelIntroDuration;
   gameState.barrierElapsed = 0;
   document.body.classList.toggle("is-abyssal", Boolean(config.isAbyssal));
+
+  if (damageFlashTimeoutId) {
+    window.clearTimeout(damageFlashTimeoutId);
+    damageFlashTimeoutId = 0;
+  }
+  for (const el of [hudElement, livesElement, canvas]) {
+    if (el) {
+      el.classList.remove("is-damage");
+    }
+  }
 
   gameState.current.phase = "FLOOD";
   gameState.current.cycleDuration = config.currentCycleSeconds;
@@ -2939,6 +2964,12 @@ function loadLevel(levelNumber, options = {}) {
   }
 
   ACTIVE_PULSES.length = 0;
+  for (const spark of INTERACTION_SPARKS) {
+    spark.active = false;
+  }
+  for (const bubble of PLAYER_WAKE_BUBBLES) {
+    bubble.active = false;
+  }
   gameState.interaction.targetId = null;
   gameState.interaction.targetProximity = 0;
   gameState.interaction.promptFlashTimer = 0;
@@ -2948,9 +2979,11 @@ function loadLevel(levelNumber, options = {}) {
   gameState.interaction.pulseCooldown = 0;
   gameState.interaction.pulseBannerTimer = 0;
   gameState.interaction.pulseBannerCount = 0;
+  gameState.interaction.pulseBannerTag = "";
   gameState.interaction.pulseEmptyTimer = 0;
   gameState.interaction.errorFlashTimer = 0;
   gameState.interaction.errorBannerText = "";
+  gameState.interaction.hasInteracted = false;
 
   gameState.tutorial.step = config.number === 1 ? 1 : 2;
   gameState.tutorial.moveDistance = 0;
@@ -2959,12 +2992,16 @@ function loadLevel(levelNumber, options = {}) {
 
   gameState.rhythm.phase = 0;
   gameState.rhythm.inWindow = false;
+  gameState.rhythm.windowConsumed = false;
   gameState.rhythm.hitsCompleted = 0;
   gameState.rhythm.requiredHits = config.rhythmRequiredHits || 2;
   gameState.rhythm.missFlashTimer = 0;
   gameState.rhythm.hitFlashTimer = 0;
   gameState.rhythm.wasInWindowLastFrame = false;
 
+  lastRenderedTimerText = "";
+  lastCurrentHudKey = "";
+  lastDepthHudKey = "";
   lastTutorialUiKey = "";
   lastTouchButtonStateKey = "";
   lastRhythmUiKey = "";
@@ -4824,15 +4861,21 @@ function drawRhythmPulseRing(time) {
   context.stroke();
   context.setLineDash([]);
 
-  // Clear "PULSE!" callout when in sync window
-  if (inWin) {
+  // Clear "PULSE!" callout when in sync window (clamped inside canvas top)
+  if (inWin && !rhythm.windowConsumed) {
     const label = activeInputMode === "touch" ? "TAP PULSE!" : "PRESS P!";
     const fontSize = Math.max(10, Math.round(viewWidth * 0.013));
     context.font = `800 ${fontSize}px "Trebuchet MS", "Segoe UI", sans-serif`;
     context.textAlign = "center";
-    context.textBaseline = "bottom";
     context.fillStyle = "#e8fffb";
-    context.fillText(label, center.x, center.y - baseR - 6);
+    const aboveY = center.y - baseR - 6;
+    if (aboveY - fontSize < PLAY_BOUNDS.top * viewHeight + 22) {
+      context.textBaseline = "top";
+      context.fillText(label, center.x, center.y + baseR + 6);
+    } else {
+      context.textBaseline = "bottom";
+      context.fillText(label, center.x, aboveY);
+    }
   }
 
   context.restore();
@@ -4844,7 +4887,7 @@ function drawFinalUnlockAnimation(time) {
     return;
   }
 
-  const total = Math.max(0.5, levelConfig.rhythmCycleSeconds ? 1.35 : 1.35);
+  const total = Math.max(0.5, gameState.successTransitionDuration || 1.35);
   const progress = Math.max(0, Math.min(1, 1 - gameState.successTransitionTimer / total));
   const cx = viewWidth * 0.5;
   const cy = viewHeight * 0.45;
@@ -5077,5 +5120,6 @@ document.addEventListener("visibilitychange", () => {
 });
 initializeTouchControls();
 window.addEventListener("resize", resizeCanvas);
+window.addEventListener("orientationchange", resizeCanvas);
 resizeCanvas();
 window.requestAnimationFrame(animate);

@@ -869,8 +869,9 @@ body.is-abyssal #game-canvas {
   position: fixed;
   inset: 0;
   z-index: 20;
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   padding: clamp(0.85rem, 3vw, 2rem);
   overflow-y: auto;
   background: radial-gradient(circle at 50% 35%, rgba(8, 38, 56, 0.62), rgba(2, 11, 20, 0.84));
@@ -892,6 +893,8 @@ body.is-abyssal #game-canvas {
   position: relative;
   overflow: hidden;
   width: min(100%, 700px);
+  margin: auto 0;
+  flex-shrink: 0;
   padding: clamp(1.25rem, 3.6vw, 2.2rem);
   border: 1px solid rgba(114, 248, 228, 0.44);
   border-radius: 1.35rem;

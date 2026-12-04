@@ -45,18 +45,24 @@ const PLANKTON_COLORS = [
   { r: 78, g: 242, b: 198 },
   { r: 92, g: 218, b: 255 },
   { r: 175, g: 255, b: 238 },
-  { r: 255, g: 132, b: 184 }
+  { r: 255, g: 132, b: 184 },
+  { r: 255, g: 204, b: 128 }
 ];
 
-const PLANKTON_PARTICLES = Array.from({ length: 58 }, (_, index) => {
+const PLANKTON_PARTICLES = Array.from({ length: 62 }, (_, index) => {
   const depth = 0.25 + random() * 0.75;
-  const colorIndex = index % 11 === 0 ? 4 : Math.floor(random() * 4);
+  let colorIndex = Math.floor(random() * 4);
+  if (index % 11 === 0) {
+    colorIndex = 4;
+  } else if (index % 17 === 0) {
+    colorIndex = 5;
+  }
   return {
     x: random(),
     y: 0.06 + random() * 0.86,
-    radius: 0.8 + depth * 1.9,
+    radius: 0.85 + depth * 1.85,
     depth,
-    driftX: (random() - 0.5) * 0.012,
+    driftX: (random() - 0.5) * 0.011,
     driftY: -0.004 - random() * 0.01,
     swayAmp: 0.004 + random() * 0.012,
     swayFreq: 0.35 + random() * 0.75,
@@ -66,37 +72,81 @@ const PLANKTON_PARTICLES = Array.from({ length: 58 }, (_, index) => {
   };
 });
 
-const RISING_BUBBLES = Array.from({ length: 14 }, () => ({
-  x: 0.06 + random() * 0.88,
+const RISING_BUBBLES = Array.from({ length: 16 }, () => ({
+  x: 0.05 + random() * 0.9,
   yOffset: random(),
-  speed: 0.025 + random() * 0.032,
-  radius: 1.6 + random() * 3.2,
+  speed: 0.024 + random() * 0.032,
+  radius: 1.5 + random() * 3.1,
   wobbleAmp: 0.004 + random() * 0.008,
   wobbleFreq: 1.1 + random() * 1.4,
   phase: random() * Math.PI * 2,
   alpha: 0.16 + random() * 0.22
 }));
 
+const SEA_FANS = [
+  { x: 0.065, y: 0.84, height: 0.15, primary: "#935fe6", glow: "#d8b4ff", phase: 0.3, ribs: 8 },
+  { x: 0.205, y: 0.885, height: 0.145, primary: "#22b8aa", glow: "#72ffe8", phase: 1.4, ribs: 9 },
+  { x: 0.785, y: 0.88, height: 0.155, primary: "#1ca5c2", glow: "#68f0ff", phase: 2.6, ribs: 9 },
+  { x: 0.925, y: 0.835, height: 0.145, primary: "#d9508c", glow: "#ff9cc8", phase: 3.8, ribs: 8 }
+];
+
 const KELP_CLUSTERS = [
-  { x: 0.045, y: 0.91, height: 0.22, blades: 3, hue: "#1bb8a6", glow: "#6cf8e3", layer: "mid" },
-  { x: 0.21, y: 0.92, height: 0.16, blades: 2, hue: "#189e95", glow: "#52e8ce", layer: "mid" },
-  { x: 0.72, y: 0.91, height: 0.17, blades: 2, hue: "#19a79b", glow: "#58efd3", layer: "mid" },
-  { x: 0.955, y: 0.89, height: 0.24, blades: 3, hue: "#1bb8a6", glow: "#6cf8e3", layer: "mid" }
+  { x: 0.032, y: 0.91, height: 0.32, blades: 3, base: "#073642", hue: "#19b8a2", glow: "#76ffe6", frondColor: "#2ce0c2" },
+  { x: 0.165, y: 0.915, height: 0.21, blades: 2, base: "#06333f", hue: "#189e95", glow: "#58f2d4", frondColor: "#2bc9b3" },
+  { x: 0.755, y: 0.915, height: 0.2, blades: 2, base: "#06333f", hue: "#19a79b", glow: "#5ef5d8", frondColor: "#2fd1ba" },
+  { x: 0.968, y: 0.9, height: 0.34, blades: 3, base: "#073642", hue: "#1bb8a6", glow: "#72ffe8", frondColor: "#33e3c8" }
+];
+
+const SEA_FERNS = [
+  { x: 0.095, y: 0.925, height: 0.13, lean: -0.28, stem: "#178b88", leaf: "#4ef5cb", phase: 0.5 },
+  { x: 0.245, y: 0.94, height: 0.105, lean: 0.24, stem: "#197f96", leaf: "#5ce2ff", phase: 1.9 },
+  { x: 0.725, y: 0.94, height: 0.105, lean: -0.22, stem: "#16858b", leaf: "#59f7ce", phase: 3.1 },
+  { x: 0.895, y: 0.925, height: 0.135, lean: 0.28, stem: "#198c84", leaf: "#6cf8e3", phase: 4.4 }
+];
+
+const PLATE_CORALS = [
+  { x: 0.04, y: 0.88, width: 0.085, tiers: 3, body: "#145d6e", rim: "#5effdc", glow: "rgba(94, 255, 220, 0.22)" },
+  { x: 0.95, y: 0.87, width: 0.09, tiers: 3, body: "#6e2959", rim: "#ff8ec2", glow: "rgba(255, 142, 194, 0.2)" }
+];
+
+const STAGHORN_CORALS = [
+  { x: 0.195, y: 0.955, height: 0.13, body: "#f08556", tip: "#ffd38c", glow: "rgba(255, 178, 108, 0.24)", phase: 0.9 },
+  { x: 0.795, y: 0.95, height: 0.145, body: "#8c61eb", tip: "#d5baff", glow: "rgba(182, 140, 255, 0.24)", phase: 2.4 }
+];
+
+const BRAIN_CORALS = [
+  { x: 0.255, y: 0.955, rx: 0.036, ry: 0.044, base: "#125c6b", ridge: "#5bf5d4", phase: 0.7 },
+  { x: 0.74, y: 0.955, rx: 0.034, ry: 0.04, base: "#782b59", ridge: "#ff8abf", phase: 2.2 }
 ];
 
 const TUBE_SPONGES = [
-  { x: 0.28, y: 0.945, scale: 0.085, tubes: 4, body: "#146e78", rim: "#5effdc" },
-  { x: 0.68, y: 0.94, scale: 0.075, tubes: 3, body: "#126373", rim: "#4ee3ff" },
-  { x: 0.91, y: 0.945, scale: 0.105, tubes: 5, body: "#157a7e", rim: "#6cf8e3" }
+  { x: 0.295, y: 0.955, scale: 0.085, tubes: 4, body: "#146e78", rim: "#5effdc" },
+  { x: 0.69, y: 0.95, scale: 0.08, tubes: 3, body: "#126373", rim: "#4ee3ff" },
+  { x: 0.915, y: 0.955, scale: 0.11, tubes: 5, body: "#157a7e", rim: "#6cf8e3" }
+];
+
+const SEA_ANEMONES = [
+  { x: 0.085, y: 0.96, width: 0.045, height: 0.048, tentacles: 9, stalk: "#66284d", tip: "#ff85be", phase: 0.4 },
+  { x: 0.355, y: 0.968, width: 0.038, height: 0.038, tentacles: 7, stalk: "#145e66", tip: "#6cf8e3", phase: 1.8 },
+  { x: 0.625, y: 0.968, width: 0.036, height: 0.036, tentacles: 7, stalk: "#694127", tip: "#ffd07b", phase: 3.1 },
+  { x: 0.87, y: 0.962, width: 0.044, height: 0.046, tentacles: 8, stalk: "#17666b", tip: "#74ffe9", phase: 4.5 }
 ];
 
 const SEABED_POLYPS = [
-  { x: 0.07, y: 0.945, count: 5, size: 0.015, color: "#6cf8e3", phase: 0.4 },
-  { x: 0.19, y: 0.955, count: 4, size: 0.013, color: "#ff78ad", phase: 1.5 },
-  { x: 0.37, y: 0.96, count: 4, size: 0.011, color: "#5ef7c2", phase: 2.3 },
-  { x: 0.52, y: 0.962, count: 5, size: 0.01, color: "#5ce2ff", phase: 3.1 },
-  { x: 0.63, y: 0.955, count: 4, size: 0.012, color: "#6cf8e3", phase: 4.0 },
-  { x: 0.79, y: 0.95, count: 5, size: 0.014, color: "#ff7db0", phase: 5.2 }
+  { x: 0.04, y: 0.962, count: 5, size: 0.015, color: "#6cf8e3", phase: 0.4 },
+  { x: 0.16, y: 0.965, count: 4, size: 0.013, color: "#ff78ad", phase: 1.5 },
+  { x: 0.41, y: 0.968, count: 4, size: 0.011, color: "#5ef7c2", phase: 2.3 },
+  { x: 0.5, y: 0.97, count: 5, size: 0.01, color: "#5ce2ff", phase: 3.1 },
+  { x: 0.58, y: 0.968, count: 4, size: 0.011, color: "#ffd282", phase: 3.9 },
+  { x: 0.77, y: 0.965, count: 5, size: 0.014, color: "#ff7db0", phase: 5.2 }
+];
+
+const REEF_ROCKS = [
+  { x: 0.055, y: 0.955, rx: 0.075, ry: 0.045, dark: "#031b26", mid: "#073445", rim: "rgba(96, 248, 224, 0.25)" },
+  { x: 0.22, y: 0.97, rx: 0.06, ry: 0.035, dark: "#031a24", mid: "#073040", rim: "rgba(88, 232, 212, 0.2)" },
+  { x: 0.46, y: 0.985, rx: 0.05, ry: 0.022, dark: "#02161f", mid: "#052735", rim: "rgba(84, 218, 206, 0.14)" },
+  { x: 0.755, y: 0.968, rx: 0.065, ry: 0.036, dark: "#031a24", mid: "#073040", rim: "rgba(94, 236, 222, 0.2)" },
+  { x: 0.935, y: 0.95, rx: 0.085, ry: 0.048, dark: "#031b26", mid: "#08384a", rim: "rgba(108, 248, 227, 0.28)" }
 ];
 
 function resizeCanvas() {
@@ -119,7 +169,6 @@ function drawWaterColumn(time) {
   context.fillStyle = water;
   context.fillRect(0, 0, viewWidth, viewHeight);
 
-  // Pelagic downwelling blue-green aura
   const surfaceGlow = context.createRadialGradient(
     viewWidth * 0.48,
     viewHeight * -0.05,
@@ -134,18 +183,17 @@ function drawWaterColumn(time) {
   context.fillStyle = surfaceGlow;
   context.fillRect(0, 0, viewWidth, viewHeight);
 
-  // Subtle bioluminescent reef bounce light near the lower depth
   const reefGlow = context.createRadialGradient(
     viewWidth * 0.5,
     viewHeight * 0.94,
     viewWidth * 0.04,
     viewWidth * 0.5,
     viewHeight * 0.88,
-    viewWidth * 0.62
+    viewWidth * 0.65
   );
-  const pulse = 0.14 + Math.sin(time * 0.7) * 0.025;
+  const pulse = 0.15 + Math.sin(time * 0.7) * 0.025;
   reefGlow.addColorStop(0, `rgba(64, 240, 214, ${pulse})`);
-  reefGlow.addColorStop(0.55, "rgba(22, 134, 140, 0.07)");
+  reefGlow.addColorStop(0.55, "rgba(22, 134, 140, 0.08)");
   reefGlow.addColorStop(1, "rgba(3, 27, 39, 0)");
   context.fillStyle = reefGlow;
   context.fillRect(0, viewHeight * 0.35, viewWidth, viewHeight * 0.65);
@@ -213,44 +261,42 @@ function drawLightShafts(time) {
 function drawDistantReefLayer(time) {
   context.save();
 
-  // Far misty abyssal reef ridge
-  const ridgeGrad = context.createLinearGradient(0, viewHeight * 0.64, 0, viewHeight);
+  const ridgeGrad = context.createLinearGradient(0, viewHeight * 0.62, 0, viewHeight);
   ridgeGrad.addColorStop(0, "#073547");
   ridgeGrad.addColorStop(0.55, "#052736");
   ridgeGrad.addColorStop(1, "#031824");
   context.fillStyle = ridgeGrad;
 
   context.beginPath();
-  context.moveTo(0, viewHeight * 0.78);
+  context.moveTo(0, viewHeight * 0.74);
   context.bezierCurveTo(
-    viewWidth * 0.1, viewHeight * 0.66,
-    viewWidth * 0.2, viewHeight * 0.74,
-    viewWidth * 0.31, viewHeight * 0.81
+    viewWidth * 0.1, viewHeight * 0.63,
+    viewWidth * 0.21, viewHeight * 0.74,
+    viewWidth * 0.32, viewHeight * 0.82
   );
   context.bezierCurveTo(
-    viewWidth * 0.42, viewHeight * 0.86,
-    viewWidth * 0.56, viewHeight * 0.84,
-    viewWidth * 0.68, viewHeight * 0.79
+    viewWidth * 0.44, viewHeight * 0.88,
+    viewWidth * 0.56, viewHeight * 0.87,
+    viewWidth * 0.68, viewHeight * 0.81
   );
   context.bezierCurveTo(
-    viewWidth * 0.8, viewHeight * 0.74,
-    viewWidth * 0.9, viewHeight * 0.65,
-    viewWidth, viewHeight * 0.75
+    viewWidth * 0.79, viewHeight * 0.75,
+    viewWidth * 0.9, viewHeight * 0.62,
+    viewWidth, viewHeight * 0.72
   );
   context.lineTo(viewWidth, viewHeight);
   context.lineTo(0, viewHeight);
   context.closePath();
   context.fill();
 
-  // Distant silhouette coral spires veiled in blue-green depth haze
   const distantSpires = [
-    { x: 0.08, y: 0.73, h: 0.09, branches: 3 },
-    { x: 0.18, y: 0.735, h: 0.075, branches: 2 },
-    { x: 0.76, y: 0.76, h: 0.08, branches: 3 },
-    { x: 0.89, y: 0.7, h: 0.105, branches: 4 }
+    { x: 0.06, y: 0.69, h: 0.1, branches: 3 },
+    { x: 0.16, y: 0.72, h: 0.085, branches: 3 },
+    { x: 0.78, y: 0.75, h: 0.08, branches: 3 },
+    { x: 0.91, y: 0.68, h: 0.11, branches: 4 }
   ];
 
-  context.strokeStyle = "rgba(38, 148, 152, 0.28)";
+  context.strokeStyle = "rgba(42, 162, 168, 0.28)";
   context.lineCap = "round";
   context.lineWidth = Math.max(2, viewWidth * 0.005);
 
@@ -276,20 +322,24 @@ function drawDistantReefLayer(time) {
     }
   }
 
-  // Atmospheric water haze separating far and mid planes
-  const depthHaze = context.createLinearGradient(0, viewHeight * 0.62, 0, viewHeight * 0.92);
+  const depthHaze = context.createLinearGradient(0, viewHeight * 0.6, 0, viewHeight * 0.92);
   depthHaze.addColorStop(0, "rgba(6, 58, 74, 0)");
   depthHaze.addColorStop(0.55, "rgba(7, 68, 82, 0.26)");
   depthHaze.addColorStop(1, "rgba(4, 34, 48, 0.12)");
   context.fillStyle = depthHaze;
-  context.fillRect(0, viewHeight * 0.62, viewWidth, viewHeight * 0.3);
+  context.fillRect(0, viewHeight * 0.6, viewWidth, viewHeight * 0.32);
 
   context.restore();
 }
 
-function drawSeaFan(x, baseline, height, primaryColor, glowColor, time, phase) {
+function drawSeaFan(fan, time) {
+  const x = fan.x * viewWidth;
+  const baseline = fan.y * viewHeight;
+  const height = fan.height * viewHeight;
+
   context.save();
-  const sway = Math.sin(time * 0.85 + phase) * height * 0.06;
+  const sway = Math.sin(time * 0.85 + fan.phase) * height * 0.055;
+  const pulse = 0.72 + 0.28 * Math.sin(time * 1.5 + fan.phase);
 
   // Soft bioluminescent aura behind fan
   const aura = context.createRadialGradient(
@@ -298,48 +348,79 @@ function drawSeaFan(x, baseline, height, primaryColor, glowColor, time, phase) {
     height * 0.05,
     x + sway * 0.5,
     baseline - height * 0.55,
-    height * 0.85
+    height * 0.9
   );
-  aura.addColorStop(0, glowColor);
+  aura.addColorStop(0, fan.glow);
   aura.addColorStop(1, "rgba(0, 0, 0, 0)");
-  context.globalAlpha = 0.18;
+  context.globalAlpha = 0.2;
   context.fillStyle = aura;
   context.beginPath();
-  context.arc(x + sway * 0.5, baseline - height * 0.55, height * 0.85, 0, Math.PI * 2);
+  context.arc(x + sway * 0.5, baseline - height * 0.55, height * 0.9, 0, Math.PI * 2);
   context.fill();
 
-  context.globalAlpha = 0.85;
-  context.strokeStyle = primaryColor;
+  context.strokeStyle = fan.primary;
   context.lineCap = "round";
 
-  const ribs = 7;
+  const ribs = fan.ribs;
+  const midPoints = [];
+  const tipPoints = [];
+
   for (let i = 0; i < ribs; i += 1) {
     const ratio = (i / (ribs - 1)) * 2 - 1;
-    const ribHeight = height * (1 - Math.abs(ratio) * 0.28);
-    const midX = x + ratio * height * 0.26 + sway * 0.45;
-    const midY = baseline - ribHeight * 0.55;
-    const tipX = x + ratio * height * 0.48 + sway;
+    const ribHeight = height * (1 - Math.abs(ratio) * 0.26);
+    const midX = x + ratio * height * 0.28 + sway * 0.45;
+    const midY = baseline - ribHeight * 0.56;
+    const tipX = x + ratio * height * 0.52 + sway;
     const tipY = baseline - ribHeight;
 
-    context.lineWidth = Math.max(1.5, viewWidth * 0.0032);
+    midPoints.push({ x: midX, y: midY });
+    tipPoints.push({ x: tipX, y: tipY });
+
+    context.globalAlpha = 0.88;
+    context.lineWidth = Math.max(1.5, viewWidth * 0.003);
     context.beginPath();
     context.moveTo(x, baseline);
     context.quadraticCurveTo(midX, midY, tipX, tipY);
     context.stroke();
 
-    // Fine cross-veins for organic lacy sea-fan silhouette
-    context.lineWidth = Math.max(1, viewWidth * 0.0018);
-    const subTipX = tipX + (ratio >= 0 ? 1 : -1) * height * 0.11;
-    const subTipY = tipY + height * 0.14;
+    // Secondary lacy twig fork
+    const forkDir = ratio >= 0 ? 1 : -1;
+    const subX = tipX + forkDir * height * 0.1;
+    const subY = tipY + height * 0.13;
+    context.lineWidth = Math.max(0.9, viewWidth * 0.0017);
     context.beginPath();
     context.moveTo(midX, midY);
-    context.quadraticCurveTo(midX + ratio * height * 0.1, midY - height * 0.14, subTipX, subTipY);
+    context.quadraticCurveTo(midX + ratio * height * 0.09, midY - height * 0.15, subX, subY);
+    context.stroke();
+  }
+
+  // Reticulated cross-vein arcs linking adjacent ribs
+  context.globalAlpha = 0.42;
+  context.lineWidth = Math.max(0.8, viewWidth * 0.0013);
+  for (let i = 0; i < ribs - 1; i += 1) {
+    const m1 = midPoints[i];
+    const m2 = midPoints[i + 1];
+    const t1 = tipPoints[i];
+    const t2 = tipPoints[i + 1];
+
+    context.beginPath();
+    context.moveTo(m1.x, m1.y);
+    context.lineTo(m2.x, m2.y);
     context.stroke();
 
-    // Glowing bioluminescent tips
-    context.fillStyle = glowColor;
     context.beginPath();
-    context.arc(tipX, tipY, Math.max(1.5, viewWidth * 0.0028), 0, Math.PI * 2);
+    context.moveTo((m1.x + t1.x) * 0.5, (m1.y + t1.y) * 0.5);
+    context.lineTo((m2.x + t2.x) * 0.5, (m2.y + t2.y) * 0.5);
+    context.stroke();
+  }
+
+  // Glowing bioluminescent polyp nodes along outer edge
+  context.globalAlpha = pulse;
+  context.fillStyle = fan.glow;
+  const tipRadius = Math.max(1.5, viewWidth * 0.0028);
+  for (const pt of tipPoints) {
+    context.beginPath();
+    context.arc(pt.x, pt.y, tipRadius, 0, Math.PI * 2);
     context.fill();
   }
 
@@ -355,29 +436,159 @@ function drawKelpCluster(cluster, time) {
   context.lineCap = "round";
 
   for (let b = 0; b < cluster.blades; b += 1) {
-    const offset = (b - (cluster.blades - 1) / 2) * viewWidth * 0.015;
-    const bladeH = maxH * (1 - Math.abs(b - (cluster.blades - 1) / 2) * 0.16);
-    const sway1 = Math.sin(time * 1.1 + cluster.x * 12 + b * 1.3) * viewWidth * 0.018;
-    const sway2 = Math.cos(time * 0.85 + cluster.x * 8 + b) * viewWidth * 0.024;
+    const spreadIndex = b - (cluster.blades - 1) / 2;
+    const offset = spreadIndex * viewWidth * 0.014;
+    const bladeH = maxH * (1 - Math.abs(spreadIndex) * 0.17);
+    const sway1 = Math.sin(time * 1.15 + cluster.x * 12 + b * 1.3) * viewWidth * 0.017;
+    const sway2 = Math.cos(time * 0.9 + cluster.x * 8 + b) * viewWidth * 0.024;
 
     const grad = context.createLinearGradient(baseX + offset, baseY, baseX + offset + sway2, baseY - bladeH);
-    grad.addColorStop(0, "#083e49");
-    grad.addColorStop(0.6, cluster.hue);
+    grad.addColorStop(0, cluster.base);
+    grad.addColorStop(0.55, cluster.hue);
     grad.addColorStop(1, cluster.glow);
 
     context.strokeStyle = grad;
-    context.lineWidth = Math.max(2.2, viewWidth * 0.0065);
+    context.lineWidth = Math.max(2, viewWidth * 0.0052);
     context.beginPath();
     context.moveTo(baseX + offset, baseY);
     context.bezierCurveTo(
       baseX + offset + sway1,
       baseY - bladeH * 0.35,
-      baseX + offset - sway1 * 0.6,
+      baseX + offset - sway1 * 0.55,
       baseY - bladeH * 0.72,
       baseX + offset + sway2,
       baseY - bladeH
     );
     context.stroke();
+
+    // Leaf fronds & tiny glowing bladders along each kelp stalk
+    const frondCount = 4;
+    for (let f = 1; f <= frondCount; f += 1) {
+      const t = f / (frondCount + 0.6);
+      const side = f % 2 === 0 ? 1 : -1;
+      const fx = baseX + offset + sway1 * (1 - t) + sway2 * t * 0.85;
+      const fy = baseY - bladeH * t;
+      const leafLen = viewWidth * (0.022 - t * 0.006);
+      const leafSway = Math.sin(time * 1.8 + f + b) * viewWidth * 0.004;
+
+      context.fillStyle = cluster.frondColor;
+      context.globalAlpha = 0.65;
+      context.beginPath();
+      context.moveTo(fx, fy);
+      context.quadraticCurveTo(
+        fx + side * leafLen * 0.6,
+        fy - leafLen * 0.45 + leafSway,
+        fx + side * leafLen,
+        fy - leafLen * 0.15 + leafSway
+      );
+      context.quadraticCurveTo(
+        fx + side * leafLen * 0.45,
+        fy + leafLen * 0.18 + leafSway,
+        fx,
+        fy
+      );
+      context.fill();
+
+      context.globalAlpha = 0.85;
+      context.fillStyle = cluster.glow;
+      context.beginPath();
+      context.arc(fx + side * viewWidth * 0.003, fy, Math.max(1.2, viewWidth * 0.002), 0, Math.PI * 2);
+      context.fill();
+    }
+    context.globalAlpha = 1;
+  }
+
+  context.restore();
+}
+
+function drawSeaFern(fern, time) {
+  const baseX = fern.x * viewWidth;
+  const baseY = fern.y * viewHeight;
+  const height = fern.height * viewHeight;
+  const sway = Math.sin(time * 1.3 + fern.phase) * height * 0.08;
+  const tipX = baseX + fern.lean * height + sway;
+  const tipY = baseY - height;
+  const ctrlX = baseX + fern.lean * height * 0.38 + sway * 0.45;
+  const ctrlY = baseY - height * 0.56;
+
+  context.save();
+  context.lineCap = "round";
+  context.strokeStyle = fern.stem;
+  context.lineWidth = Math.max(1.6, viewWidth * 0.003);
+  context.beginPath();
+  context.moveTo(baseX, baseY);
+  context.quadraticCurveTo(ctrlX, ctrlY, tipX, tipY);
+  context.stroke();
+
+  const pairs = 7;
+  for (let i = 1; i <= pairs; i += 1) {
+    const t = i / (pairs + 1);
+    const inv = 1 - t;
+    const sx = inv * inv * baseX + 2 * inv * t * ctrlX + t * t * tipX;
+    const sy = inv * inv * baseY + 2 * inv * t * ctrlY + t * t * tipY;
+    const frondLen = height * (0.24 - t * 0.11);
+
+    context.strokeStyle = fern.leaf;
+    context.lineWidth = Math.max(1.1, viewWidth * 0.002);
+    context.globalAlpha = 0.72 + (1 - t) * 0.2;
+
+    for (const side of [-1, 1]) {
+      context.beginPath();
+      context.moveTo(sx, sy);
+      context.quadraticCurveTo(
+        sx + side * frondLen * 0.55,
+        sy - frondLen * 0.42,
+        sx + side * frondLen,
+        sy - frondLen * 0.2
+      );
+      context.stroke();
+    }
+  }
+
+  context.restore();
+}
+
+function drawPlateCoral(plate, time) {
+  const baseX = plate.x * viewWidth;
+  const baseY = plate.y * viewHeight;
+  const baseW = plate.width * viewWidth;
+  const pulse = 0.75 + 0.25 * Math.sin(time * 1.2 + plate.x * 10);
+
+  context.save();
+  const aura = context.createRadialGradient(
+    baseX,
+    baseY - baseW * 0.35,
+    baseW * 0.1,
+    baseX,
+    baseY - baseW * 0.35,
+    baseW * 1.15
+  );
+  aura.addColorStop(0, plate.glow);
+  aura.addColorStop(1, "rgba(0, 0, 0, 0)");
+  context.fillStyle = aura;
+  context.beginPath();
+  context.arc(baseX, baseY - baseW * 0.35, baseW * 1.15, 0, Math.PI * 2);
+  context.fill();
+
+  for (let i = 0; i < plate.tiers; i += 1) {
+    const progress = i / Math.max(1, plate.tiers - 1);
+    const shelfW = baseW * (1 - progress * 0.38);
+    const shelfH = shelfW * 0.24;
+    const sx = baseX + (plate.x < 0.5 ? 1 : -1) * progress * baseW * 0.14;
+    const sy = baseY - i * baseW * 0.24;
+
+    context.fillStyle = plate.body;
+    context.beginPath();
+    context.ellipse(sx, sy, shelfW * 0.5, shelfH, 0, 0, Math.PI * 2);
+    context.fill();
+
+    context.globalAlpha = pulse;
+    context.strokeStyle = plate.rim;
+    context.lineWidth = Math.max(1.5, viewWidth * 0.0028);
+    context.beginPath();
+    context.ellipse(sx, sy - shelfH * 0.1, shelfW * 0.48, shelfH * 0.88, 0, Math.PI * 1.05, Math.PI * 1.95);
+    context.stroke();
+    context.globalAlpha = 1;
   }
 
   context.restore();
@@ -386,42 +597,148 @@ function drawKelpCluster(cluster, time) {
 function drawMidgroundReef(time) {
   context.save();
 
-  // Midground sculpted reef terrace
-  const midGrad = context.createLinearGradient(0, viewHeight * 0.76, 0, viewHeight);
+  const midGrad = context.createLinearGradient(0, viewHeight * 0.74, 0, viewHeight);
   midGrad.addColorStop(0, "#052f3f");
   midGrad.addColorStop(0.5, "#042230");
   midGrad.addColorStop(1, "#02131d");
   context.fillStyle = midGrad;
 
   context.beginPath();
-  context.moveTo(0, viewHeight * 0.84);
+  context.moveTo(0, viewHeight * 0.8);
   context.bezierCurveTo(
-    viewWidth * 0.14, viewHeight * 0.77,
-    viewWidth * 0.25, viewHeight * 0.88,
-    viewWidth * 0.4, viewHeight * 0.87
+    viewWidth * 0.12, viewHeight * 0.74,
+    viewWidth * 0.24, viewHeight * 0.86,
+    viewWidth * 0.38, viewHeight * 0.885
   );
   context.bezierCurveTo(
-    viewWidth * 0.54, viewHeight * 0.86,
-    viewWidth * 0.67, viewHeight * 0.9,
-    viewWidth * 0.78, viewHeight * 0.84
+    viewWidth * 0.52, viewHeight * 0.905,
+    viewWidth * 0.65, viewHeight * 0.895,
+    viewWidth * 0.78, viewHeight * 0.845
   );
   context.bezierCurveTo(
-    viewWidth * 0.88, viewHeight * 0.79,
-    viewWidth * 0.94, viewHeight * 0.83,
-    viewWidth, viewHeight * 0.8
+    viewWidth * 0.88, viewHeight * 0.8,
+    viewWidth * 0.94, viewHeight * 0.77,
+    viewWidth, viewHeight * 0.78
   );
   context.lineTo(viewWidth, viewHeight);
   context.lineTo(0, viewHeight);
   context.closePath();
   context.fill();
 
-  // Midground swaying kelp & bioluminescent sea fans
+  for (const plate of PLATE_CORALS) {
+    drawPlateCoral(plate, time);
+  }
+
   for (const cluster of KELP_CLUSTERS) {
     drawKelpCluster(cluster, time);
   }
 
-  drawSeaFan(viewWidth * 0.2, viewHeight * 0.88, viewHeight * 0.14, "#24a89e", "#6cf8e3", time, 0.8);
-  drawSeaFan(viewWidth * 0.77, viewHeight * 0.88, viewHeight * 0.15, "#1f9eb5", "#5ef0ff", time, 2.6);
+  for (const fan of SEA_FANS) {
+    drawSeaFan(fan, time);
+  }
+
+  context.restore();
+}
+
+function drawBrainCoral(dome, time) {
+  const cx = dome.x * viewWidth;
+  const cy = dome.y * viewHeight;
+  const rx = dome.rx * viewWidth;
+  const ry = dome.ry * viewHeight;
+  const pulse = 0.68 + 0.32 * Math.sin(time * 1.3 + dome.phase);
+
+  context.save();
+
+  const bodyGrad = context.createRadialGradient(cx, cy - ry * 0.45, rx * 0.1, cx, cy - ry * 0.3, rx * 1.15);
+  bodyGrad.addColorStop(0, dome.ridge);
+  bodyGrad.addColorStop(0.35, dome.base);
+  bodyGrad.addColorStop(1, "#031922");
+
+  context.fillStyle = bodyGrad;
+  context.beginPath();
+  context.ellipse(cx, cy, rx, ry, 0, Math.PI, Math.PI * 2);
+  context.closePath();
+  context.fill();
+
+  // Glowing labyrinthine ridges across the dome
+  context.globalAlpha = pulse;
+  context.strokeStyle = dome.ridge;
+  context.lineWidth = Math.max(1.2, viewWidth * 0.0022);
+  context.lineCap = "round";
+
+  for (let row = 0; row < 3; row += 1) {
+    const scale = 0.76 - row * 0.22;
+    const yOff = cy - ry * (0.22 + row * 0.22);
+    context.beginPath();
+    context.moveTo(cx - rx * scale, yOff);
+    context.bezierCurveTo(
+      cx - rx * scale * 0.35, yOff - ry * 0.18,
+      cx + rx * scale * 0.35, yOff + ry * 0.12,
+      cx + rx * scale, yOff - ry * 0.05
+    );
+    context.stroke();
+  }
+
+  context.restore();
+}
+
+function drawStaghornCoral(stag, time) {
+  const baseX = stag.x * viewWidth;
+  const baseY = stag.y * viewHeight;
+  const h = stag.height * viewHeight;
+  const sway = Math.sin(time * 0.95 + stag.phase) * h * 0.03;
+  const pulse = 0.72 + 0.28 * Math.sin(time * 1.7 + stag.phase);
+
+  context.save();
+
+  const aura = context.createRadialGradient(baseX, baseY - h * 0.5, h * 0.08, baseX, baseY - h * 0.5, h * 0.95);
+  aura.addColorStop(0, stag.glow);
+  aura.addColorStop(1, "rgba(0, 0, 0, 0)");
+  context.fillStyle = aura;
+  context.beginPath();
+  context.arc(baseX, baseY - h * 0.5, h * 0.95, 0, Math.PI * 2);
+  context.fill();
+
+  const arms = [
+    { dx: -0.34, dy: 0.76, forkDx: -0.14, forkDy: 0.96 },
+    { dx: -0.06, dy: 1.0, forkDx: 0.16, forkDy: 0.88 },
+    { dx: 0.28, dy: 0.82, forkDx: 0.42, forkDy: 0.62 }
+  ];
+
+  context.strokeStyle = stag.body;
+  context.lineCap = "round";
+
+  for (const arm of arms) {
+    const midX = baseX + arm.dx * h * 0.48 + sway * 0.5;
+    const midY = baseY - arm.dy * h * 0.52;
+    const tipX = baseX + arm.dx * h + sway;
+    const tipY = baseY - arm.dy * h;
+    const forkTipX = baseX + arm.forkDx * h + sway * 0.85;
+    const forkTipY = baseY - arm.forkDy * h;
+
+    context.lineWidth = Math.max(2.6, viewWidth * 0.0062);
+    context.beginPath();
+    context.moveTo(baseX, baseY);
+    context.quadraticCurveTo(midX, midY, tipX, tipY);
+    context.stroke();
+
+    context.lineWidth = Math.max(2, viewWidth * 0.0044);
+    context.beginPath();
+    context.moveTo(midX, midY);
+    context.quadraticCurveTo((midX + forkTipX) * 0.5, midY - h * 0.16, forkTipX, forkTipY);
+    context.stroke();
+
+    context.globalAlpha = pulse;
+    context.fillStyle = stag.tip;
+    context.beginPath();
+    context.arc(tipX, tipY, Math.max(2, viewWidth * 0.0038), 0, Math.PI * 2);
+    context.fill();
+
+    context.beginPath();
+    context.arc(forkTipX, forkTipY, Math.max(1.7, viewWidth * 0.0032), 0, Math.PI * 2);
+    context.fill();
+    context.globalAlpha = 1;
+  }
 
   context.restore();
 }
@@ -434,7 +751,6 @@ function drawTubeSponges(sponge, time) {
 
   context.save();
 
-  // Soft floor glow around sponge cluster
   const groundGlow = context.createRadialGradient(
     baseX,
     baseY - maxHeight * 0.35,
@@ -470,11 +786,53 @@ function drawTubeSponges(sponge, time) {
     context.quadraticCurveTo(tx + tilt * 0.4, baseY - tubeH * 0.55, tx + tilt, baseY - tubeH);
     context.stroke();
 
-    // Luminous rim opening
     context.globalAlpha = pulse;
     context.fillStyle = sponge.rim;
     context.beginPath();
     context.ellipse(tx + tilt, baseY - tubeH, tubeW * 0.45, tubeW * 0.22, 0, 0, Math.PI * 2);
+    context.fill();
+    context.globalAlpha = 1;
+  }
+
+  context.restore();
+}
+
+function drawSeaAnemone(anemone, time) {
+  const baseX = anemone.x * viewWidth;
+  const baseY = anemone.y * viewHeight;
+  const w = anemone.width * viewWidth;
+  const h = anemone.height * viewHeight;
+
+  context.save();
+
+  // Fleshy base cushion
+  context.fillStyle = anemone.stalk;
+  context.beginPath();
+  context.ellipse(baseX, baseY, w * 0.42, h * 0.26, 0, Math.PI, Math.PI * 2);
+  context.closePath();
+  context.fill();
+
+  context.lineCap = "round";
+  for (let i = 0; i < anemone.tentacles; i += 1) {
+    const ratio = (i / (anemone.tentacles - 1)) * 2 - 1;
+    const startX = baseX + ratio * w * 0.28;
+    const tentacleH = h * (1 - Math.abs(ratio) * 0.22);
+    const wave = Math.sin(time * 2.1 + anemone.phase + i * 0.8) * w * 0.11;
+    const tipX = baseX + ratio * w * 0.56 + wave;
+    const tipY = baseY - tentacleH;
+
+    context.strokeStyle = anemone.stalk;
+    context.lineWidth = Math.max(1.8, viewWidth * 0.0032);
+    context.beginPath();
+    context.moveTo(startX, baseY - h * 0.14);
+    context.quadraticCurveTo(startX + ratio * w * 0.16, baseY - tentacleH * 0.62, tipX, tipY);
+    context.stroke();
+
+    const pulse = 0.68 + 0.32 * Math.sin(time * 2.4 + anemone.phase + i);
+    context.globalAlpha = pulse;
+    context.fillStyle = anemone.tip;
+    context.beginPath();
+    context.arc(tipX, tipY, Math.max(1.7, viewWidth * 0.0032), 0, Math.PI * 2);
     context.fill();
     context.globalAlpha = 1;
   }
@@ -487,22 +845,21 @@ function drawCoral(x, baseline, height, color, time = 0) {
   const sway = Math.sin(time * 0.9 + x * 0.02) * height * 0.025;
   const isWarmCoral = color.toLowerCase() === "#e65e91";
   const glowColor = isWarmCoral ? "#ff9ec4" : "#8cffe8";
-  const haloColor = isWarmCoral ? "rgba(255, 110, 168, 0.2)" : "rgba(86, 255, 226, 0.22)";
+  const haloColor = isWarmCoral ? "rgba(255, 110, 168, 0.24)" : "rgba(86, 255, 226, 0.24)";
 
-  // Soft radial bioluminescent halo behind the coral
   const halo = context.createRadialGradient(
     x,
     baseline - height * 0.55,
     height * 0.06,
     x,
     baseline - height * 0.55,
-    height * 0.95
+    height * 0.98
   );
   halo.addColorStop(0, haloColor);
   halo.addColorStop(1, "rgba(0, 0, 0, 0)");
   context.fillStyle = halo;
   context.beginPath();
-  context.arc(x, baseline - height * 0.55, height * 0.95, 0, Math.PI * 2);
+  context.arc(x, baseline - height * 0.55, height * 0.98, 0, Math.PI * 2);
   context.fill();
 
   context.strokeStyle = color;
@@ -524,7 +881,6 @@ function drawCoral(x, baseline, height, color, time = 0) {
     context.quadraticCurveTo(ctrlX, ctrlY, tipX, tipY);
     context.stroke();
 
-    // Secondary organic fork
     const forkStartX = (startX + tipX) * 0.52;
     const forkStartY = baseline - branchHeight * 0.52;
     const forkDir = branch === 0 ? 1 : branch;
@@ -542,10 +898,8 @@ function drawCoral(x, baseline, height, color, time = 0) {
     );
     context.stroke();
 
-    // Reset main branch stroke width for next primary branch
     context.lineWidth = Math.max(3, viewWidth * 0.0085);
 
-    // Glowing polyp tips
     const pulse = 0.72 + 0.28 * Math.sin(time * 1.8 + branch * 1.4 + x * 0.05);
     context.save();
     context.shadowBlur = 10;
@@ -585,10 +939,10 @@ function drawSeabedPolyps(polypCluster, time) {
     context.quadraticCurveTo(px + sway * 0.5, (baseY + py) * 0.5, px + sway, py);
     context.stroke();
 
-    context.globalAlpha = pulse * 0.3;
+    context.globalAlpha = pulse * 0.28;
     context.fillStyle = polypCluster.color;
     context.beginPath();
-    context.arc(px + sway, py, stemH * 0.45, 0, Math.PI * 2);
+    context.arc(px + sway, py, stemH * 0.46, 0, Math.PI * 2);
     context.fill();
 
     context.globalAlpha = pulse;
@@ -597,6 +951,94 @@ function drawSeabedPolyps(polypCluster, time) {
     context.fill();
     context.globalAlpha = 1;
   }
+  context.restore();
+}
+
+function drawReefRocks() {
+  context.save();
+  for (const rock of REEF_ROCKS) {
+    const cx = rock.x * viewWidth;
+    const cy = rock.y * viewHeight;
+    const rx = rock.rx * viewWidth;
+    const ry = rock.ry * viewHeight;
+
+    const grad = context.createLinearGradient(cx, cy - ry, cx, cy + ry * 0.5);
+    grad.addColorStop(0, rock.mid);
+    grad.addColorStop(1, rock.dark);
+
+    context.fillStyle = grad;
+    context.beginPath();
+    context.ellipse(cx, cy, rx, ry, 0, Math.PI * 0.92, Math.PI * 2.08);
+    context.closePath();
+    context.fill();
+
+    context.strokeStyle = rock.rim;
+    context.lineWidth = Math.max(1.2, viewHeight * 0.0024);
+    context.beginPath();
+    context.ellipse(cx, cy, rx * 0.96, ry * 0.95, 0, Math.PI * 1.1, Math.PI * 1.9);
+    context.stroke();
+  }
+  context.restore();
+}
+
+function drawReefAccents(time) {
+  context.save();
+
+  // Bioluminescent pearl clam nestled on lower-left reef shelf
+  const clamX = viewWidth * 0.155;
+  const clamY = viewHeight * 0.968;
+  const clamW = viewWidth * 0.032;
+  const clamH = viewHeight * 0.018;
+  const pearlPulse = 0.72 + 0.28 * Math.sin(time * 1.8);
+
+  const pearlGlow = context.createRadialGradient(clamX, clamY - clamH * 0.4, 1, clamX, clamY - clamH * 0.4, clamW * 0.95);
+  pearlGlow.addColorStop(0, `rgba(140, 255, 240, ${0.42 * pearlPulse})`);
+  pearlGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+  context.fillStyle = pearlGlow;
+  context.beginPath();
+  context.arc(clamX, clamY - clamH * 0.4, clamW * 0.95, 0, Math.PI * 2);
+  context.fill();
+
+  context.fillStyle = "#195c70";
+  context.beginPath();
+  context.ellipse(clamX, clamY, clamW * 0.55, clamH * 0.42, 0, 0, Math.PI);
+  context.fill();
+
+  context.fillStyle = "#267e91";
+  context.beginPath();
+  context.ellipse(clamX, clamY - clamH * 0.55, clamW * 0.5, clamH * 0.36, -0.18, Math.PI, Math.PI * 2);
+  context.fill();
+
+  context.globalAlpha = pearlPulse;
+  context.fillStyle = "#d8fff8";
+  context.beginPath();
+  context.arc(clamX, clamY - clamH * 0.22, Math.max(2.2, clamW * 0.14), 0, Math.PI * 2);
+  context.fill();
+  context.globalAlpha = 1;
+
+  // Glowing coral starfish tucked on lower-right reef rock
+  const starX = viewWidth * 0.845;
+  const starY = viewHeight * 0.972;
+  const starR = Math.max(6, viewWidth * 0.013);
+  context.fillStyle = "#f27961";
+  context.strokeStyle = "#ffc29e";
+  context.lineWidth = 1;
+  context.beginPath();
+  for (let i = 0; i < 10; i += 1) {
+    const angle = (i * Math.PI) / 5 - Math.PI / 2;
+    const radius = i % 2 === 0 ? starR : starR * 0.42;
+    const sx = starX + Math.cos(angle) * radius;
+    const sy = starY + Math.sin(angle) * radius * 0.72;
+    if (i === 0) {
+      context.moveTo(sx, sy);
+    } else {
+      context.lineTo(sx, sy);
+    }
+  }
+  context.closePath();
+  context.fill();
+  context.stroke();
+
   context.restore();
 }
 
@@ -631,7 +1073,6 @@ function drawForegroundSeabed(time) {
   context.closePath();
   context.fill();
 
-  // Subtle glowing blue-green caustic rim along the seabed contour
   const rimGrad = context.createLinearGradient(0, 0, viewWidth, 0);
   rimGrad.addColorStop(0, "rgba(108, 248, 227, 0.25)");
   rimGrad.addColorStop(0.5, "rgba(92, 232, 212, 0.14)");
@@ -642,16 +1083,36 @@ function drawForegroundSeabed(time) {
   context.stroke();
   context.restore();
 
+  drawReefRocks();
+
+  for (const dome of BRAIN_CORALS) {
+    drawBrainCoral(dome, time);
+  }
+
   for (const sponge of TUBE_SPONGES) {
     drawTubeSponges(sponge, time);
+  }
+
+  for (const fern of SEA_FERNS) {
+    drawSeaFern(fern, time);
+  }
+
+  for (const stag of STAGHORN_CORALS) {
+    drawStaghornCoral(stag, time);
+  }
+
+  drawCoral(viewWidth * 0.115, viewHeight, viewHeight * 0.21, "#e65e91", time);
+  drawCoral(viewWidth * 0.845, viewHeight, viewHeight * 0.235, "#38c9b9", time);
+
+  for (const anemone of SEA_ANEMONES) {
+    drawSeaAnemone(anemone, time);
   }
 
   for (const polypCluster of SEABED_POLYPS) {
     drawSeabedPolyps(polypCluster, time);
   }
 
-  drawCoral(viewWidth * 0.12, viewHeight, viewHeight * 0.2, "#e65e91", time);
-  drawCoral(viewWidth * 0.84, viewHeight, viewHeight * 0.24, "#38c9b9", time);
+  drawReefAccents(time);
 }
 
 function drawBioluminescentParticles(time) {
@@ -669,16 +1130,21 @@ function drawBioluminescentParticles(time) {
     const baseAlpha = (0.18 + particle.depth * 0.48) * pulse;
     const { r, g, b } = particle.color;
 
-    // Soft outer halo
-    context.fillStyle = `rgba(${r}, ${g}, ${b}, ${baseAlpha * 0.24})`;
+    // Two-stage soft outer aura for smooth bioluminescent falloff
+    context.fillStyle = `rgba(${r}, ${g}, ${b}, ${baseAlpha * 0.08})`;
     context.beginPath();
-    context.arc(x, y, particle.radius * 3.1, 0, Math.PI * 2);
+    context.arc(x, y, particle.radius * 3.8, 0, Math.PI * 2);
     context.fill();
 
-    // Bright bioluminescent core
+    context.fillStyle = `rgba(${r}, ${g}, ${b}, ${baseAlpha * 0.2})`;
+    context.beginPath();
+    context.arc(x, y, particle.radius * 2.0, 0, Math.PI * 2);
+    context.fill();
+
+    // Crisp luminous core
     context.fillStyle = `rgba(${r}, ${g}, ${b}, ${baseAlpha})`;
     context.beginPath();
-    context.arc(x, y, particle.radius, 0, Math.PI * 2);
+    context.arc(x, y, particle.radius * 0.85, 0, Math.PI * 2);
     context.fill();
   }
 

@@ -130,6 +130,8 @@ const gameState = {
   lives: 3,
   timeRemaining: LEVEL_CONFIGS[1].timeLimitSeconds,
   successTransitionTimer: 0,
+  levelIntroTimer: 0,
+  levelIntroDuration: 2.1,
   barrierElapsed: 0,
   elapsedSeconds: 0,
   lastFrameTime: 0,
@@ -1772,6 +1774,34 @@ function drawBackground(time) {
 
   drawBioluminescentParticles(time);
   drawRisingBubbles(time);
+
+  // Ambient coil light spill into surrounding water
+  context.save();
+  context.globalCompositeOperation = "screen";
+  for (const coil of gameState.solenoids) {
+    const glow = Math.max(coil.chargeGlow || 0, coil.engaged ? 0.55 : 0, Math.min(1, (coil.pulseGlowTimer || 0) * 1.1));
+    if (glow <= 0.05) {
+      continue;
+    }
+    const cx = coil.x * viewWidth;
+    const cy = coil.y * viewHeight;
+    const spillRadius = viewWidth * (0.11 + glow * 0.06);
+    const spill = context.createRadialGradient(cx, cy, 4, cx, cy, spillRadius);
+    if (isAbyssal) {
+      spill.addColorStop(0, `rgba(116, 214, 255, ${0.14 * glow})`);
+      spill.addColorStop(0.55, `rgba(56, 174, 232, ${0.06 * glow})`);
+    } else {
+      spill.addColorStop(0, `rgba(114, 252, 230, ${0.14 * glow})`);
+      spill.addColorStop(0.55, `rgba(48, 206, 198, ${0.06 * glow})`);
+    }
+    spill.addColorStop(1, "rgba(0, 0, 0, 0)");
+    context.fillStyle = spill;
+    context.beginPath();
+    context.arc(cx, cy, spillRadius, 0, Math.PI * 2);
+    context.fill();
+  }
+  context.restore();
+
   drawAtmosphericVignette();
 }
 
@@ -2061,6 +2091,26 @@ function drawPlayer(time) {
   context.beginPath();
   context.arc(0, 0, w * 1.45, 0, Math.PI * 2);
   context.fill();
+
+  // Forward volumetric searchlight cone (stronger in deep abyssal waters)
+  const isAbyssalSub = getCurrentLevelConfig().isAbyssal;
+  const beamLen = w * (isAbyssalSub ? 5.4 : 4.2);
+  const beamAlpha = isAbyssalSub ? 0.2 : 0.11;
+  context.save();
+  context.globalCompositeOperation = "screen";
+  const beamGrad = context.createLinearGradient(w * 0.72, 0, beamLen, 0);
+  beamGrad.addColorStop(0, `rgba(196, 255, 248, ${beamAlpha})`);
+  beamGrad.addColorStop(0.45, `rgba(116, 236, 245, ${beamAlpha * 0.45})`);
+  beamGrad.addColorStop(1, "rgba(40, 160, 210, 0)");
+  context.fillStyle = beamGrad;
+  context.beginPath();
+  context.moveTo(w * 0.72, -h * 0.22);
+  context.lineTo(beamLen, -h * 1.75);
+  context.lineTo(beamLen, h * 1.75);
+  context.lineTo(w * 0.72, h * 0.22);
+  context.closePath();
+  context.fill();
+  context.restore();
 
   // Rear propulsion glow
   const plumeLen = w * (0.42 + player.thrust * 0.55 + Math.sin(time * 18) * 0.06);
@@ -2839,7 +2889,10 @@ function loadLevel(levelNumber, options = {}) {
   gameState.lives = 3;
   gameState.timeRemaining = config.timeLimitSeconds;
   gameState.successTransitionTimer = 0;
+  gameState.levelIntroDuration = 2.1;
+  gameState.levelIntroTimer = gameState.levelIntroDuration;
   gameState.barrierElapsed = 0;
+  document.body.classList.toggle("is-abyssal", Boolean(config.isAbyssal));
 
   gameState.current.phase = "FLOOD";
   gameState.current.cycleDuration = config.currentCycleSeconds;
@@ -4875,6 +4928,68 @@ function stepGameplaySimulation(deltaSeconds) {
   }
 }
 
+function drawLevelTransitionOverlay() {
+  if (gameState.phase !== "playing" || gameState.levelIntroTimer <= 0) {
+    return;
+  }
+
+  const duration = gameState.levelIntroDuration || 2.1;
+  const elapsed = duration - gameState.levelIntroTimer;
+  const isAbyssal = getCurrentLevelConfig().isAbyssal;
+
+  context.save();
+
+  // Brief non-blocking ocean depth curtain fade-in
+  if (elapsed < 0.52) {
+    const curtainAlpha = (1 - elapsed / 0.52) * 0.62;
+    context.fillStyle = isAbyssal
+      ? `rgba(2, 10, 24, ${curtainAlpha})`
+      : `rgba(3, 20, 32, ${curtainAlpha})`;
+    context.fillRect(0, 0, viewWidth, viewHeight);
+  }
+
+  // Smooth fade-in and fade-out for level nameplate
+  let cardAlpha = 1;
+  if (elapsed < 0.25) {
+    cardAlpha = elapsed / 0.25;
+  } else if (gameState.levelIntroTimer < 0.65) {
+    cardAlpha = Math.max(0, gameState.levelIntroTimer / 0.65);
+  }
+
+  const title = isAbyssal ? "LEVEL 2 · ABYSSAL TRENCH" : "LEVEL 1 · BIOLUMINESCENT REEF";
+  const subtitle = isAbyssal
+    ? "2600m Depth · Reversing Tides & Rhythmic Pin-Lock"
+    : "Lock Coils A–D & Trigger Pulse (P)";
+
+  const boxW = Math.min(viewWidth * 0.72, 420);
+  const boxH = Math.max(54, viewHeight * 0.11);
+  const slideOffset = (1 - Math.min(1, elapsed / 0.3)) * 12;
+  const bx = (viewWidth - boxW) * 0.5;
+  const by = viewHeight * 0.13 + slideOffset;
+
+  context.globalAlpha = Math.max(0, Math.min(1, cardAlpha));
+  context.fillStyle = isAbyssal ? "rgba(4, 18, 38, 0.88)" : "rgba(4, 28, 42, 0.86)";
+  context.strokeStyle = isAbyssal ? "rgba(126, 204, 255, 0.72)" : "rgba(114, 248, 228, 0.72)";
+  context.lineWidth = 1.5;
+  drawRoundedRectPath(bx, by, boxW, boxH, 12);
+  context.fill();
+  context.stroke();
+
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  const titleSize = Math.max(13, Math.round(viewWidth * 0.02));
+  context.font = `800 ${titleSize}px "Trebuchet MS", "Segoe UI", sans-serif`;
+  context.fillStyle = isAbyssal ? "#dff4ff" : "#e8fffb";
+  context.fillText(title, viewWidth * 0.5, by + boxH * 0.38);
+
+  const subSize = Math.max(10, Math.round(viewWidth * 0.0135));
+  context.font = `600 ${subSize}px "Trebuchet MS", "Segoe UI", sans-serif`;
+  context.fillStyle = isAbyssal ? "#9bd2ff" : "#96f2e2";
+  context.fillText(subtitle, viewWidth * 0.5, by + boxH * 0.7);
+
+  context.restore();
+}
+
 function animate(timestamp) {
   const deltaSeconds = gameState.lastFrameTime
     ? Math.min(0.05, Math.max(0, (timestamp - gameState.lastFrameTime) / 1000))
@@ -4883,6 +4998,7 @@ function animate(timestamp) {
   gameState.elapsedSeconds += deltaSeconds;
 
   if (gameState.phase === "playing") {
+    gameState.levelIntroTimer = Math.max(0, gameState.levelIntroTimer - deltaSeconds);
     gameState.timeRemaining = Math.max(0, gameState.timeRemaining - deltaSeconds);
     if (gameState.timeRemaining <= 0) {
       updateCurrentCycle(deltaSeconds);
@@ -4916,6 +5032,7 @@ function animate(timestamp) {
   drawRhythmPulseRing(gameState.elapsedSeconds);
   drawPressureEffectsOverlay(gameState.elapsedSeconds);
   drawFinalUnlockAnimation(gameState.elapsedSeconds);
+  drawLevelTransitionOverlay();
   if (gameState.phase === "playing" || gameState.phase === "transition_success") {
     drawInteractionPrompt(gameState.elapsedSeconds);
     drawCurrentShiftWarningBanner(gameState.elapsedSeconds);

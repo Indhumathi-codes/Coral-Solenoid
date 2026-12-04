@@ -9,17 +9,18 @@
   </head>
   <body>
     <main id="game-container">
-      <header>
+      <header class="game-header">
         <h1>CORAL SOLENOID</h1>
+        <p class="header-subtitle">SECTOR G1158 &middot; ELECTROMAGNETIC REEF NETWORK</p>
       </header>
 
       <section id="hud" aria-label="Game status">
-        <p>Level: <span id="level">1</span></p>
-        <p>Score: <span id="score">0</span></p>
-        <p>Time: <span id="timer">01:00</span></p>
-        <p id="hud-current" class="hud-current">Current: <span id="current-state">FLOOD &rarr;</span> <span id="current-countdown" class="current-countdown">12.0s</span></p>
-        <p id="hud-depth" class="hud-depth" hidden>Depth: <span id="depth-value">2600m</span> (<span id="pressure-value">26.5 MPa</span>)</p>
-        <p>Lives: <span id="lives">3</span></p>
+        <p class="hud-item">Level <span id="level">1</span></p>
+        <p class="hud-item">Score <span id="score">0</span></p>
+        <p class="hud-item">Time <span id="timer">01:00</span></p>
+        <p id="hud-current" class="hud-current">Current <span id="current-state">FLOOD &rarr;</span> <span id="current-countdown" class="current-countdown">12.0s</span></p>
+        <p id="hud-depth" class="hud-depth" hidden>Depth <span id="depth-value">2600m</span> (<span id="pressure-value">26.5 MPa</span>)</p>
+        <p class="hud-item">Lives <span id="lives">3</span></p>
       </section>
 
       <section id="tutorial-panel" aria-label="Level objective and tutorial">
@@ -95,6 +96,10 @@
 
     <section id="story-intro" class="story-overlay" role="dialog" aria-modal="true" aria-labelledby="home-title">
       <div class="story-card home-card">
+        <div class="home-emblem" aria-hidden="true">
+          <span class="home-emblem-ring"></span>
+          <span class="home-emblem-core"></span>
+        </div>
         <p class="story-kicker">SECTOR G1158 &middot; BIOLUMINESCENT REEF SHELVES</p>
         <h2 id="home-title" class="home-title">CORAL SOLENOID</h2>
         <p class="story-subtitle">Submerged Electromagnetic Reef Defense</p>
@@ -118,9 +123,9 @@
         </div>
 
         <p class="story-controls-note">
-          <strong>Move:</strong> WASD / Arrows or D-Pad &middot;
-          <strong>Engage Coil:</strong> E / Space or ACTION &middot;
-          <strong>Pulse Network:</strong> P (or F / Enter) or PULSE
+          <span><strong>Move:</strong> <kbd>WASD</kbd> / <kbd>Arrows</kbd> or D-Pad</span>
+          <span><strong>Engage Coil:</strong> <kbd>E</kbd> / <kbd>Space</kbd> or ACTION</span>
+          <span><strong>Pulse Network:</strong> <kbd>P</kbd> (<kbd>F</kbd> / <kbd>Enter</kbd>) or PULSE</span>
         </p>
 
         <button type="button" id="start-game-button">START GAME</button>

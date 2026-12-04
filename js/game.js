@@ -2320,7 +2320,163 @@ function drawInteractionSparks() {
   context.restore();
 }
 
+function evaluateQuadraticBezier(p0, p1, p2, t) {
+  const inv = 1 - t;
+  return {
+    x: inv * inv * p0.x + 2 * inv * t * p1.x + t * t * p2.x,
+    y: inv * inv * p0.y + 2 * inv * t * p1.y + t * t * p2.y
+  };
+}
+
+function drawEnergyPacket(x, y, radius, alpha) {
+  if (alpha <= 0.01) {
+    return;
+  }
+
+  const halo = context.createRadialGradient(x, y, 0.5, x, y, radius * 3.1);
+  halo.addColorStop(0, `rgba(176, 255, 240, ${alpha * 0.85})`);
+  halo.addColorStop(0.45, `rgba(92, 242, 224, ${alpha * 0.35})`);
+  halo.addColorStop(1, "rgba(0, 0, 0, 0)");
+  context.fillStyle = halo;
+  context.beginPath();
+  context.arc(x, y, radius * 3.1, 0, Math.PI * 2);
+  context.fill();
+
+  context.fillStyle = `rgba(238, 255, 252, ${alpha})`;
+  context.beginPath();
+  context.arc(x, y, radius, 0, Math.PI * 2);
+  context.fill();
+}
+
+function drawMagneticFieldPair(coilA, coilB, pairIndex, time) {
+  const strength = Math.min(coilA.chargeGlow, coilB.chargeGlow);
+  if (strength <= 0.02) {
+    return;
+  }
+
+  const a = getSolenoidScreenMetrics(coilA);
+  const b = getSolenoidScreenMetrics(coilB);
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 2) {
+    return;
+  }
+
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const nx = -uy;
+  const ny = ux;
+  const endpointOffset = Math.min(dist * 0.25, a.radius * 0.62);
+  const pStart = { x: a.x + ux * endpointOffset, y: a.y + uy * endpointOffset };
+  const pEnd = { x: b.x - ux * endpointOffset, y: b.y - uy * endpointOffset };
+  const span = Math.hypot(pEnd.x - pStart.x, pEnd.y - pStart.y);
+
+  const midX = (pStart.x + pEnd.x) * 0.5;
+  const midY = (pStart.y + pEnd.y) * 0.5;
+  const breathe = Math.sin(time * 2.3 + pairIndex * 1.35);
+  const bow = span * (0.088 + 0.014 * breathe);
+  const ctrlPos = { x: midX + nx * bow, y: midY + ny * bow };
+  const ctrlNeg = { x: midX - nx * bow, y: midY - ny * bow };
+  const ctrlCenter = { x: midX, y: midY };
+  const shimmer = 0.8 + 0.2 * Math.sin(time * 4.1 + pairIndex * 0.9);
+
+  context.save();
+  context.globalCompositeOperation = "screen";
+  context.lineCap = "round";
+
+  // Soft outer volumetric field glow along center conduit
+  context.strokeStyle = `rgba(74, 240, 218, ${0.14 * strength * shimmer})`;
+  context.lineWidth = Math.max(6, viewWidth * 0.011);
+  context.beginPath();
+  context.moveTo(pStart.x, pStart.y);
+  context.lineTo(pEnd.x, pEnd.y);
+  context.stroke();
+
+  // Oscillating electromagnetic core wave
+  const segments = 20;
+  context.strokeStyle = `rgba(176, 255, 240, ${0.62 * strength * shimmer})`;
+  context.lineWidth = Math.max(1.5, viewWidth * 0.0024);
+  context.beginPath();
+  for (let i = 0; i <= segments; i += 1) {
+    const t = i / segments;
+    const envelope = Math.sin(t * Math.PI);
+    const wave = Math.sin(t * Math.PI * 4 - time * 6.5 + pairIndex) * span * 0.018 * envelope;
+    const wx = pStart.x + (pEnd.x - pStart.x) * t + nx * wave;
+    const wy = pStart.y + (pEnd.y - pStart.y) * t + ny * wave;
+    if (i === 0) {
+      context.moveTo(wx, wy);
+    } else {
+      context.lineTo(wx, wy);
+    }
+  }
+  context.stroke();
+
+  // Outer symmetrical curved magnetic flux arcs
+  const arcConfigs = [
+    { ctrl: ctrlPos, dashSpeed: -36 },
+    { ctrl: ctrlNeg, dashSpeed: 36 }
+  ];
+  for (const arc of arcConfigs) {
+    context.strokeStyle = `rgba(104, 246, 228, ${0.24 * strength})`;
+    context.lineWidth = Math.max(1.2, viewWidth * 0.0018);
+    context.beginPath();
+    context.moveTo(pStart.x, pStart.y);
+    context.quadraticCurveTo(arc.ctrl.x, arc.ctrl.y, pEnd.x, pEnd.y);
+    context.stroke();
+
+    context.strokeStyle = `rgba(182, 255, 242, ${0.42 * strength * shimmer})`;
+    context.lineWidth = Math.max(1.2, viewWidth * 0.0017);
+    context.setLineDash([Math.max(6, viewWidth * 0.012), Math.max(8, viewWidth * 0.016)]);
+    context.lineDashOffset = time * arc.dashSpeed;
+    context.beginPath();
+    context.moveTo(pStart.x, pStart.y);
+    context.quadraticCurveTo(arc.ctrl.x, arc.ctrl.y, pEnd.x, pEnd.y);
+    context.stroke();
+    context.setLineDash([]);
+  }
+
+  // Flowing energy packets circulating along outer flux arcs and core line
+  const orbRadius = Math.max(2, viewWidth * 0.0034);
+  const arcPacketCount = 3;
+  const arcSpeed = 0.34;
+  for (let k = 0; k < arcPacketCount; k += 1) {
+    const phasePos = (time * arcSpeed + k / arcPacketCount + pairIndex * 0.17) % 1;
+    const posA = evaluateQuadraticBezier(pStart, ctrlPos, pEnd, phasePos);
+    const fadePos = Math.min(1, Math.sin(phasePos * Math.PI) * 2.1);
+    drawEnergyPacket(posA.x, posA.y, orbRadius * 0.85, strength * fadePos * 0.9);
+
+    const phaseNeg = 1 - ((time * arcSpeed + k / arcPacketCount + pairIndex * 0.31) % 1);
+    const posB = evaluateQuadraticBezier(pStart, ctrlNeg, pEnd, phaseNeg);
+    const fadeNeg = Math.min(1, Math.sin(phaseNeg * Math.PI) * 2.1);
+    drawEnergyPacket(posB.x, posB.y, orbRadius * 0.85, strength * fadeNeg * 0.9);
+  }
+
+  const corePacketCount = 2;
+  const coreSpeed = 0.52;
+  for (let k = 0; k < corePacketCount; k += 1) {
+    const t = (time * coreSpeed + k / corePacketCount + pairIndex * 0.23) % 1;
+    const pos = evaluateQuadraticBezier(pStart, ctrlCenter, pEnd, t);
+    const fade = Math.min(1, Math.sin(t * Math.PI) * 2.3);
+    drawEnergyPacket(pos.x, pos.y, orbRadius * 1.05, strength * fade);
+  }
+
+  context.restore();
+}
+
+function drawMagneticFieldConnections(time) {
+  let pairIndex = 0;
+  for (let i = 0; i < gameState.solenoids.length; i += 1) {
+    for (let j = i + 1; j < gameState.solenoids.length; j += 1) {
+      drawMagneticFieldPair(gameState.solenoids[i], gameState.solenoids[j], pairIndex, time);
+      pairIndex += 1;
+    }
+  }
+}
+
 function drawSolenoids(time) {
+  drawMagneticFieldConnections(time);
+
   const target = gameState.solenoids.find((item) => item.id === gameState.interaction.targetId);
   if (target) {
     drawInteractionTether(getPlayerScreenCenter(true), target, time);

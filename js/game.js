@@ -72,16 +72,44 @@ const PLANKTON_PARTICLES = Array.from({ length: 62 }, (_, index) => {
   };
 });
 
-const RISING_BUBBLES = Array.from({ length: 16 }, () => ({
-  x: 0.05 + random() * 0.9,
-  yOffset: random(),
-  speed: 0.024 + random() * 0.032,
-  radius: 1.5 + random() * 3.1,
-  wobbleAmp: 0.004 + random() * 0.008,
-  wobbleFreq: 1.1 + random() * 1.4,
+const MARINE_SNOW = Array.from({ length: 42 }, () => ({
+  x: random(),
+  y: 0.04 + random() * 0.9,
+  radius: 0.55 + random() * 0.85,
+  driftX: 0.004 + random() * 0.008,
+  driftY: -0.002 + (random() - 0.5) * 0.004,
+  swayAmp: 0.003 + random() * 0.006,
+  swayFreq: 0.3 + random() * 0.6,
   phase: random() * Math.PI * 2,
-  alpha: 0.16 + random() * 0.22
+  alpha: 0.09 + random() * 0.14
 }));
+
+const BUBBLE_STREAM_ANCHORS = [0.155, 0.295, 0.69, 0.855];
+
+const RISING_BUBBLES = Array.from({ length: 26 }, (_, index) => {
+  const isStreamBubble = index < 14;
+  const anchorX = isStreamBubble
+    ? BUBBLE_STREAM_ANCHORS[index % BUBBLE_STREAM_ANCHORS.length] + (random() - 0.5) * 0.024
+    : 0.06 + random() * 0.88;
+  return {
+    x: anchorX,
+    yOffset: random(),
+    speed: isStreamBubble ? 0.032 + random() * 0.035 : 0.02 + random() * 0.028,
+    radius: isStreamBubble ? 1.4 + random() * 2.6 : 1.7 + random() * 3.4,
+    wobbleAmp: 0.0035 + random() * 0.0075,
+    wobbleFreq: 1.0 + random() * 1.6,
+    phase: random() * Math.PI * 2,
+    alpha: isStreamBubble ? 0.2 + random() * 0.22 : 0.14 + random() * 0.18,
+    maxRise: isStreamBubble ? 0.93 : 0.91
+  };
+});
+
+const REEF_GLOW_ZONES = [
+  { x: 0.13, y: 0.9, r: 0.24, color: "255, 112, 174", baseAlpha: 0.14, speed: 1.1, phase: 0.2 },
+  { x: 0.27, y: 0.93, r: 0.19, color: "82, 255, 224", baseAlpha: 0.15, speed: 0.9, phase: 1.6 },
+  { x: 0.72, y: 0.93, r: 0.2, color: "82, 232, 255", baseAlpha: 0.14, speed: 1.05, phase: 2.9 },
+  { x: 0.86, y: 0.89, r: 0.25, color: "78, 255, 218", baseAlpha: 0.16, speed: 0.85, phase: 4.1 }
+];
 
 const SEA_FANS = [
   { x: 0.065, y: 0.84, height: 0.15, primary: "#935fe6", glow: "#d8b4ff", phase: 0.3, ribs: 8 },
@@ -169,16 +197,18 @@ function drawWaterColumn(time) {
   context.fillStyle = water;
   context.fillRect(0, 0, viewWidth, viewHeight);
 
+  const driftX = Math.sin(time * 0.22) * 0.04;
+  const surfacePulse = 0.21 + Math.sin(time * 0.45) * 0.03;
   const surfaceGlow = context.createRadialGradient(
-    viewWidth * 0.48,
+    viewWidth * (0.48 + driftX),
     viewHeight * -0.05,
     viewWidth * 0.05,
-    viewWidth * 0.48,
-    viewHeight * 0.18,
-    viewWidth * 0.7
+    viewWidth * (0.48 + driftX),
+    viewHeight * 0.2,
+    viewWidth * 0.74
   );
-  surfaceGlow.addColorStop(0, "rgba(104, 250, 226, 0.2)");
-  surfaceGlow.addColorStop(0.45, "rgba(38, 178, 178, 0.09)");
+  surfaceGlow.addColorStop(0, `rgba(112, 252, 228, ${surfacePulse})`);
+  surfaceGlow.addColorStop(0.45, "rgba(38, 178, 178, 0.1)");
   surfaceGlow.addColorStop(1, "rgba(3, 27, 39, 0)");
   context.fillStyle = surfaceGlow;
   context.fillRect(0, 0, viewWidth, viewHeight);
@@ -201,20 +231,29 @@ function drawWaterColumn(time) {
 
 function drawSurfaceCaustics(time) {
   context.save();
-  for (let band = 0; band < 3; band += 1) {
-    const yBase = viewHeight * (0.025 + band * 0.032);
-    const alpha = 0.055 - band * 0.014;
-    context.strokeStyle = `rgba(148, 255, 236, ${alpha})`;
-    context.lineWidth = Math.max(1.5, viewHeight * (0.012 - band * 0.0025));
+  context.globalCompositeOperation = "screen";
+
+  // Soft overhead refraction sheen
+  const topSheen = context.createLinearGradient(0, 0, 0, viewHeight * 0.14);
+  topSheen.addColorStop(0, "rgba(134, 255, 236, 0.11)");
+  topSheen.addColorStop(1, "rgba(134, 255, 236, 0)");
+  context.fillStyle = topSheen;
+  context.fillRect(0, 0, viewWidth, viewHeight * 0.14);
+
+  for (let band = 0; band < 4; band += 1) {
+    const yBase = viewHeight * (0.02 + band * 0.027);
+    const alpha = 0.065 - band * 0.013;
+    context.strokeStyle = `rgba(154, 255, 238, ${alpha})`;
+    context.lineWidth = Math.max(1.4, viewHeight * (0.011 - band * 0.002));
     context.beginPath();
 
-    const segments = 18;
+    const segments = 20;
     for (let i = 0; i <= segments; i += 1) {
       const t = i / segments;
       const x = t * viewWidth;
       const wave =
         Math.sin(t * 7 + time * (0.65 + band * 0.18) + band * 1.4) * viewHeight * 0.009 +
-        Math.cos(t * 13 - time * 0.45) * viewHeight * 0.004;
+        Math.cos(t * 13 - time * 0.45 + band) * viewHeight * 0.0045;
       const y = yBase + wave;
       if (i === 0) {
         context.moveTo(x, y);
@@ -232,17 +271,19 @@ function drawLightShafts(time) {
   context.globalCompositeOperation = "screen";
 
   for (const shaft of LIGHT_SHAFTS) {
-    const sway = Math.sin(time * shaft.speed + shaft.phase) * viewWidth * 0.028;
+    const sway = Math.sin(time * shaft.speed + shaft.phase) * viewWidth * 0.03;
     const topCenter = viewWidth * shaft.x + sway;
     const topHalfWidth = viewWidth * shaft.width * 0.28;
-    const bottomCenter = topCenter + viewWidth * shaft.tilt + sway * 0.4;
-    const bottomHalfWidth = viewWidth * shaft.width * 1.12;
-    const shaftBottom = viewHeight * 0.8;
+    const bottomCenter = topCenter + viewWidth * shaft.tilt + sway * 0.45;
+    const bottomHalfWidth = viewWidth * shaft.width * 1.16;
+    const shaftBottom = viewHeight * 0.84;
 
-    const shimmer = 0.84 + 0.16 * Math.sin(time * (shaft.speed * 2.1) + shaft.phase);
+    const shimmer = 0.82 + 0.18 * Math.sin(time * (shaft.speed * 2.1) + shaft.phase);
+
+    // Outer diffuse blue-green volumetric shaft
     const rayGradient = context.createLinearGradient(topCenter, 0, bottomCenter, shaftBottom);
     rayGradient.addColorStop(0, `rgba(144, 255, 236, ${shaft.alpha * shimmer})`);
-    rayGradient.addColorStop(0.42, `rgba(74, 224, 210, ${shaft.alpha * 0.48 * shimmer})`);
+    rayGradient.addColorStop(0.42, `rgba(74, 224, 210, ${shaft.alpha * 0.5 * shimmer})`);
     rayGradient.addColorStop(1, "rgba(20, 110, 128, 0)");
 
     context.fillStyle = rayGradient;
@@ -251,6 +292,21 @@ function drawLightShafts(time) {
     context.lineTo(topCenter + topHalfWidth, 0);
     context.lineTo(bottomCenter + bottomHalfWidth, shaftBottom);
     context.lineTo(bottomCenter - bottomHalfWidth, shaftBottom);
+    context.closePath();
+    context.fill();
+
+    // Inner focused caustic core beam
+    const coreGradient = context.createLinearGradient(topCenter, 0, bottomCenter, shaftBottom * 0.82);
+    coreGradient.addColorStop(0, `rgba(195, 255, 245, ${shaft.alpha * 0.55 * shimmer})`);
+    coreGradient.addColorStop(0.5, `rgba(110, 245, 225, ${shaft.alpha * 0.22 * shimmer})`);
+    coreGradient.addColorStop(1, "rgba(40, 180, 180, 0)");
+
+    context.fillStyle = coreGradient;
+    context.beginPath();
+    context.moveTo(topCenter - topHalfWidth * 0.45, 0);
+    context.lineTo(topCenter + topHalfWidth * 0.45, 0);
+    context.lineTo(bottomCenter + bottomHalfWidth * 0.42, shaftBottom * 0.82);
+    context.lineTo(bottomCenter - bottomHalfWidth * 0.42, shaftBottom * 0.82);
     context.closePath();
     context.fill();
   }
@@ -1115,8 +1171,71 @@ function drawForegroundSeabed(time) {
   drawReefAccents(time);
 }
 
+function drawSeabedCaustics(time) {
+  context.save();
+  context.globalCompositeOperation = "screen";
+
+  for (let i = 0; i < 4; i += 1) {
+    const cx = viewWidth * (0.22 + i * 0.19) + Math.sin(time * 0.45 + i * 1.7) * viewWidth * 0.035;
+    const cy = viewHeight * (0.935 + (i % 2) * 0.02);
+    const rx = viewWidth * (0.075 + 0.015 * Math.sin(time * 0.8 + i));
+    const ry = viewHeight * 0.024;
+    const alpha = 0.055 + 0.03 * Math.sin(time * 1.1 + i * 2.1);
+
+    const causticGrad = context.createRadialGradient(cx, cy, 1, cx, cy, rx);
+    causticGrad.addColorStop(0, `rgba(116, 255, 234, ${alpha})`);
+    causticGrad.addColorStop(0.55, `rgba(62, 218, 206, ${alpha * 0.45})`);
+    causticGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+
+    context.fillStyle = causticGrad;
+    context.beginPath();
+    context.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    context.fill();
+  }
+
+  context.restore();
+}
+
+function drawReefGlowEffects(time) {
+  context.save();
+  context.globalCompositeOperation = "screen";
+
+  for (const zone of REEF_GLOW_ZONES) {
+    const cx = zone.x * viewWidth;
+    const cy = zone.y * viewHeight;
+    const radius = zone.r * viewWidth;
+    const pulse = 0.72 + 0.28 * Math.sin(time * zone.speed + zone.phase);
+    const alpha = zone.baseAlpha * pulse;
+
+    const glow = context.createRadialGradient(cx, cy, radius * 0.05, cx, cy, radius);
+    glow.addColorStop(0, `rgba(${zone.color}, ${alpha})`);
+    glow.addColorStop(0.5, `rgba(${zone.color}, ${alpha * 0.35})`);
+    glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+
+    context.fillStyle = glow;
+    context.beginPath();
+    context.arc(cx, cy, radius, 0, Math.PI * 2);
+    context.fill();
+  }
+
+  context.restore();
+}
+
 function drawBioluminescentParticles(time) {
   context.save();
+
+  // Subtle distant marine snow drifting with horizontal current
+  for (const speck of MARINE_SNOW) {
+    const sx =
+      ((speck.x + time * speck.driftX + Math.sin(time * speck.swayFreq + speck.phase) * speck.swayAmp) % 1 + 1) % 1;
+    const sy = ((speck.y + time * speck.driftY) % 0.94 + 0.94) % 0.94;
+    const twinkle = 0.65 + 0.35 * Math.sin(time * 1.2 + speck.phase);
+
+    context.fillStyle = `rgba(176, 245, 238, ${speck.alpha * twinkle})`;
+    context.beginPath();
+    context.arc(sx * viewWidth, sy * viewHeight, speck.radius, 0, Math.PI * 2);
+    context.fill();
+  }
 
   for (const particle of PLANKTON_PARTICLES) {
     const px =
@@ -1156,27 +1275,44 @@ function drawRisingBubbles(time) {
 
   for (const bubble of RISING_BUBBLES) {
     const progress = (bubble.yOffset + time * bubble.speed) % 1;
-    const y = (1 - progress) * viewHeight * 0.92;
-    const x =
-      bubble.x * viewWidth +
-      Math.sin(time * bubble.wobbleFreq + bubble.phase) * bubble.wobbleAmp * viewWidth;
-    const radius = bubble.radius * Math.min(1.25, Math.max(0.75, viewWidth / 760));
-    const fade = Math.min(1, progress * 5) * Math.min(1, (1 - progress) * 4);
+    const y = (1 - progress) * viewHeight * bubble.maxRise;
+    const wobble =
+      Math.sin(time * bubble.wobbleFreq + bubble.phase) +
+      0.38 * Math.cos(time * bubble.wobbleFreq * 1.7 + bubble.phase);
+    const x = bubble.x * viewWidth + wobble * bubble.wobbleAmp * viewWidth;
+    const scale = Math.min(1.25, Math.max(0.75, viewWidth / 760));
+    const radius = bubble.radius * scale * (1 + progress * 0.22);
+    const fade = Math.min(1, progress * 5.5) * Math.min(1, (1 - progress) * 4.5);
     const alpha = bubble.alpha * fade;
 
     if (alpha <= 0.01) {
       continue;
     }
 
-    context.strokeStyle = `rgba(176, 255, 245, ${alpha})`;
-    context.lineWidth = 1;
+    // Subtle translucent water-tint interior
+    context.fillStyle = `rgba(148, 255, 244, ${alpha * 0.16})`;
+    context.beginPath();
+    context.arc(x, y, radius, 0, Math.PI * 2);
+    context.fill();
+
+    // Iridescent rim
+    context.strokeStyle = `rgba(182, 255, 246, ${alpha})`;
+    context.lineWidth = Math.max(0.85, radius * 0.22);
     context.beginPath();
     context.arc(x, y, radius, 0, Math.PI * 2);
     context.stroke();
 
-    context.fillStyle = `rgba(225, 255, 252, ${alpha * 1.15})`;
+    // Soft lower-right internal bounce arc
+    context.strokeStyle = `rgba(116, 242, 224, ${alpha * 0.55})`;
+    context.lineWidth = Math.max(0.65, radius * 0.14);
     context.beginPath();
-    context.arc(x - radius * 0.32, y - radius * 0.32, Math.max(0.7, radius * 0.24), 0, Math.PI * 2);
+    context.arc(x, y, radius * 0.72, Math.PI * 0.1, Math.PI * 0.55);
+    context.stroke();
+
+    // Upper-left specular highlight
+    context.fillStyle = `rgba(232, 255, 253, ${alpha * 1.2})`;
+    context.beginPath();
+    context.arc(x - radius * 0.34, y - radius * 0.34, Math.max(0.75, radius * 0.24), 0, Math.PI * 2);
     context.fill();
   }
 
@@ -1207,6 +1343,8 @@ function drawBackground(time) {
   drawDistantReefLayer(time);
   drawMidgroundReef(time);
   drawForegroundSeabed(time);
+  drawSeabedCaustics(time);
+  drawReefGlowEffects(time);
   drawBioluminescentParticles(time);
   drawRisingBubbles(time);
   drawAtmosphericVignette();

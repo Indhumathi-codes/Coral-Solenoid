@@ -27,6 +27,27 @@ const SOLENOID_INITIAL_COMPONENTS = [
   { id: "coil-delta", label: "COIL D", x: 0.74, y: 0.64, radius: 0.028, interactRadius: 0.115, phase: 4.9 }
 ];
 
+const CURRENT_PHASES = {
+  FLOOD: {
+    id: "FLOOD",
+    label: "FLOOD →",
+    nextLabel: "← EBB",
+    direction: 1,
+    pulseSpeedMultiplier: 0.65,
+    pulseCooldown: 0.24,
+    pulseBannerTag: "FLOOD FAST PULSE"
+  },
+  EBB: {
+    id: "EBB",
+    label: "← EBB",
+    nextLabel: "FLOOD →",
+    direction: -1,
+    pulseSpeedMultiplier: 1.85,
+    pulseCooldown: 0.48,
+    pulseBannerTag: "EBB SLOW PULSE"
+  }
+};
+
 const LEVEL_CONFIGS = {
   1: {
     number: 1,
@@ -34,7 +55,9 @@ const LEVEL_CONFIGS = {
     title: "Objective: Pin-Lock Coils A–D & Pulse",
     timeLimitSeconds: 60,
     requiredCoilIds: ["coil-alpha", "coil-beta", "coil-gamma", "coil-delta"],
-    tideStrength: 0,
+    currentStrength: 0.048,
+    currentCycleSeconds: 11,
+    warningSeconds: 3,
     baseBonus: 250
   },
   2: {
@@ -43,7 +66,9 @@ const LEVEL_CONFIGS = {
     title: "Pin-Lock Target: Coils A, C & D (Keep B Off)",
     timeLimitSeconds: 45,
     requiredCoilIds: ["coil-alpha", "coil-gamma", "coil-delta"],
-    tideStrength: 0.055,
+    currentStrength: 0.09,
+    currentCycleSeconds: 9,
+    warningSeconds: 3,
     baseBonus: 400
   }
 };
@@ -58,6 +83,14 @@ const gameState = {
   successTransitionTimer: 0,
   elapsedSeconds: 0,
   lastFrameTime: 0,
+  current: {
+    phase: "FLOOD",
+    cycleDuration: LEVEL_CONFIGS[1].currentCycleSeconds,
+    timeRemaining: LEVEL_CONFIGS[1].currentCycleSeconds,
+    warningActive: false,
+    justShiftedTimer: 0,
+    visualFlow: 1
+  },
   player: {
     x: 0.5,
     y: 0.48,
@@ -93,6 +126,7 @@ const gameState = {
     pulseCooldown: 0,
     pulseBannerTimer: 0,
     pulseBannerCount: 0,
+    pulseBannerTag: "",
     pulseEmptyTimer: 0,
     errorFlashTimer: 0,
     errorBannerText: "",
@@ -135,6 +169,9 @@ const hudElement = document.getElementById("hud");
 const levelElement = document.getElementById("level");
 const scoreElement = document.getElementById("score");
 const timerElement = document.getElementById("timer");
+const hudCurrentElement = document.getElementById("hud-current");
+const currentStateElement = document.getElementById("current-state");
+const currentCountdownElement = document.getElementById("current-countdown");
 const livesElement = document.getElementById("lives");
 const tutorialPanel = document.getElementById("tutorial-panel");
 const tutorialStepBadge = document.getElementById("tutorial-step-badge");
@@ -155,6 +192,7 @@ const nextLevelButton = document.getElementById("next-level-button");
 
 let damageFlashTimeoutId = 0;
 let lastRenderedTimerText = "";
+let lastCurrentHudKey = "";
 
 let activeInputMode = window.matchMedia && window.matchMedia("(hover: none), (pointer: coarse)").matches
   ? "touch"
@@ -1580,13 +1618,14 @@ function updatePlayer(deltaSeconds) {
   }
 
   const levelConfig = getCurrentLevelConfig();
-  const tideDriftX = levelConfig.tideStrength > 0
-    ? Math.sin(gameState.elapsedSeconds * 0.85) * levelConfig.tideStrength
+  const turbulence = gameState.current.warningActive
+    ? Math.sin(gameState.elapsedSeconds * 16) * 0.012
     : 0;
+  const currentForceX = gameState.current.visualFlow * levelConfig.currentStrength + turbulence;
 
   const prevX = player.x;
   const prevY = player.y;
-  player.x += (player.vx + tideDriftX) * deltaSeconds;
+  player.x += (player.vx + currentForceX) * deltaSeconds;
   player.y += player.vy * deltaSeconds;
 
   const limits = getPlayableLimits(player);
@@ -1653,7 +1692,7 @@ function updatePlayer(deltaSeconds) {
       bubble.active = false;
       continue;
     }
-    bubble.x += bubble.vx * deltaSeconds;
+    bubble.x += (bubble.vx + currentForceX * 0.65) * deltaSeconds;
     bubble.y += bubble.vy * deltaSeconds;
   }
 }
@@ -2045,6 +2084,23 @@ function formatCountdown(seconds) {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
+function updateCurrentCycle(deltaSeconds) {
+  const levelConfig = getCurrentLevelConfig();
+  gameState.current.timeRemaining -= deltaSeconds;
+  gameState.current.justShiftedTimer = Math.max(0, gameState.current.justShiftedTimer - deltaSeconds);
+
+  while (gameState.current.timeRemaining <= 0) {
+    gameState.current.phase = gameState.current.phase === "FLOOD" ? "EBB" : "FLOOD";
+    gameState.current.timeRemaining += gameState.current.cycleDuration;
+    gameState.current.justShiftedTimer = 1.35;
+  }
+
+  gameState.current.warningActive = gameState.current.timeRemaining <= levelConfig.warningSeconds;
+  const targetFlow = CURRENT_PHASES[gameState.current.phase].direction;
+  const flowBlend = 1 - Math.exp(-5.5 * deltaSeconds);
+  gameState.current.visualFlow += (targetFlow - gameState.current.visualFlow) * flowBlend;
+}
+
 function syncHud() {
   if (levelElement) {
     levelElement.textContent = String(gameState.currentLevel);
@@ -2063,6 +2119,19 @@ function syncHud() {
     }
     timerElement.classList.toggle("is-warning", gameState.timeRemaining <= 15 && gameState.timeRemaining > 8);
     timerElement.classList.toggle("is-critical", gameState.timeRemaining <= 8);
+  }
+  if (hudCurrentElement && currentStateElement && currentCountdownElement) {
+    const phaseInfo = CURRENT_PHASES[gameState.current.phase];
+    const countdownText = `${Math.max(0, gameState.current.timeRemaining).toFixed(1)}s`;
+    const currentKey = `${phaseInfo.id}:${countdownText}:${gameState.current.warningActive}`;
+    if (currentKey !== lastCurrentHudKey) {
+      lastCurrentHudKey = currentKey;
+      currentStateElement.textContent = phaseInfo.label;
+      currentCountdownElement.textContent = countdownText;
+      hudCurrentElement.classList.toggle("is-flood", phaseInfo.id === "FLOOD");
+      hudCurrentElement.classList.toggle("is-ebb", phaseInfo.id === "EBB");
+      hudCurrentElement.classList.toggle("is-warning", gameState.current.warningActive);
+    }
   }
 }
 
@@ -2180,18 +2249,25 @@ function triggerElectricalPulse() {
   const originMetrics = getSolenoidScreenMetrics(originCoil);
   spawnInteractionSparks(originMetrics.x, originMetrics.y, true);
 
+  const phaseInfo = CURRENT_PHASES[gameState.current.phase];
+  const baseSurge = engagedCoils.length > 1 ? 0.36 : 0.18;
+  const surgeDuration = baseSurge * phaseInfo.pulseSpeedMultiplier;
+  const totalDuration = engagedCoils.length > 1 ? surgeDuration + 0.78 : surgeDuration + 0.52;
+
   ACTIVE_PULSES.push({
     originId: originCoil.id,
     coilIds: engagedCoils.map((component) => component.id),
+    phaseId: phaseInfo.id,
     elapsed: 0,
-    surgeDuration: engagedCoils.length > 1 ? 0.34 : 0.16,
-    duration: engagedCoils.length > 1 ? 1.15 : 0.72,
+    surgeDuration,
+    duration: totalDuration,
     dischargedTargets: engagedCoils.length === 1
   });
 
-  gameState.interaction.pulseCooldown = 0.28;
-  gameState.interaction.pulseBannerTimer = 1.1;
+  gameState.interaction.pulseCooldown = phaseInfo.pulseCooldown;
+  gameState.interaction.pulseBannerTimer = 1.15;
   gameState.interaction.pulseBannerCount = engagedCoils.length;
+  gameState.interaction.pulseBannerTag = phaseInfo.pulseBannerTag;
   gameState.interaction.subFlashTimer = 0.32;
   gameState.interaction.hasInteracted = true;
 
@@ -2204,7 +2280,7 @@ function triggerElectricalPulse() {
     gameState.tutorial.completed = true;
     gameState.tutorial.step = 4;
     gameState.phase = "transition_success";
-    gameState.successTransitionTimer = 0.58;
+    gameState.successTransitionTimer = surgeDuration + 0.26;
     syncHud();
     return true;
   }
@@ -2333,6 +2409,13 @@ function loadLevel(levelNumber, options = {}) {
   gameState.lives = 3;
   gameState.timeRemaining = config.timeLimitSeconds;
   gameState.successTransitionTimer = 0;
+
+  gameState.current.phase = "FLOOD";
+  gameState.current.cycleDuration = config.currentCycleSeconds;
+  gameState.current.timeRemaining = config.currentCycleSeconds;
+  gameState.current.warningActive = false;
+  gameState.current.justShiftedTimer = 0;
+  gameState.current.visualFlow = 1;
 
   gameState.player.x = 0.5;
   gameState.player.y = 0.48;
@@ -2952,10 +3035,12 @@ function drawMagneticFieldPair(coilA, coilB, pairIndex, time) {
     context.setLineDash([]);
   }
 
-  // Flowing energy packets circulating along outer flux arcs and core line
+  // Flowing energy packets circulating along outer flux arcs and core line (rate scales with FLOOD vs EBB)
+  const isEbb = gameState.current.phase === "EBB";
+  const flowSpeedScale = isEbb ? 0.62 : 1.32;
   const orbRadius = Math.max(2, viewWidth * 0.0034);
   const arcPacketCount = 3;
-  const arcSpeed = 0.34;
+  const arcSpeed = 0.34 * flowSpeedScale;
   for (let k = 0; k < arcPacketCount; k += 1) {
     const phasePos = (time * arcSpeed + k / arcPacketCount + pairIndex * 0.17) % 1;
     const posA = evaluateQuadraticBezier(pStart, ctrlPos, pEnd, phasePos);
@@ -2969,7 +3054,7 @@ function drawMagneticFieldPair(coilA, coilB, pairIndex, time) {
   }
 
   const corePacketCount = 2;
-  const coreSpeed = 0.52;
+  const coreSpeed = 0.52 * flowSpeedScale;
   for (let k = 0; k < corePacketCount; k += 1) {
     const t = (time * coreSpeed + k / corePacketCount + pairIndex * 0.23) % 1;
     const pos = evaluateQuadraticBezier(pStart, ctrlCenter, pEnd, t);
@@ -2990,7 +3075,7 @@ function drawMagneticFieldConnections(time) {
   }
 }
 
-function drawPulseShockwave(coil, localTime, duration) {
+function drawPulseShockwave(coil, localTime, duration, phaseId = "FLOOD") {
   if (localTime < 0 || localTime > duration) {
     return;
   }
@@ -3000,19 +3085,24 @@ function drawPulseShockwave(coil, localTime, duration) {
   const { x, y, radius, interactRadius } = getSolenoidScreenMetrics(coil);
   const waveRadius = radius * 1.1 + eased * (interactRadius * 1.35 - radius);
   const alpha = (1 - progress) * 0.9;
+  const isEbb = phaseId === "EBB";
 
   context.save();
   context.globalCompositeOperation = "screen";
 
   // Soft outer electromagnetic corona ring
-  context.strokeStyle = `rgba(98, 248, 232, ${alpha * 0.42})`;
+  context.strokeStyle = isEbb
+    ? `rgba(126, 198, 255, ${alpha * 0.48})`
+    : `rgba(98, 248, 232, ${alpha * 0.42})`;
   context.lineWidth = Math.max(4, viewWidth * 0.009 * (1 - progress * 0.55));
   context.beginPath();
   context.arc(x, y, waveRadius, 0, Math.PI * 2);
   context.stroke();
 
   // Sharp inner electric-white wavefront ring
-  context.strokeStyle = `rgba(226, 255, 251, ${alpha})`;
+  context.strokeStyle = isEbb
+    ? `rgba(210, 236, 255, ${alpha})`
+    : `rgba(226, 255, 251, ${alpha})`;
   context.lineWidth = Math.max(1.5, viewWidth * 0.0028 * (1 - progress * 0.4));
   context.beginPath();
   context.arc(x, y, waveRadius, 0, Math.PI * 2);
@@ -3021,7 +3111,7 @@ function drawPulseShockwave(coil, localTime, duration) {
   context.restore();
 }
 
-function drawElectricSurgeBolt(coilA, coilB, headProgress, alpha, seed, time) {
+function drawElectricSurgeBolt(coilA, coilB, headProgress, alpha, seed, time, phaseId = "FLOOD") {
   if (alpha <= 0.01 || headProgress <= 0.01) {
     return;
   }
@@ -3042,6 +3132,7 @@ function drawElectricSurgeBolt(coilA, coilB, headProgress, alpha, seed, time) {
   const steps = 12;
   const clampedHead = Math.min(1, headProgress);
   const maxStep = Math.max(1, Math.ceil(steps * clampedHead));
+  const isEbb = phaseId === "EBB";
 
   context.save();
   context.globalCompositeOperation = "screen";
@@ -3064,13 +3155,17 @@ function drawElectricSurgeBolt(coilA, coilB, headProgress, alpha, seed, time) {
 
   // Outer electric arc glow
   traceBolt();
-  context.strokeStyle = `rgba(116, 252, 238, ${alpha * 0.48})`;
+  context.strokeStyle = isEbb
+    ? `rgba(128, 198, 255, ${alpha * 0.5})`
+    : `rgba(116, 252, 238, ${alpha * 0.48})`;
   context.lineWidth = Math.max(4.5, viewWidth * 0.0085);
   context.stroke();
 
   // Bright crackling core bolt
   traceBolt();
-  context.strokeStyle = `rgba(238, 255, 252, ${alpha})`;
+  context.strokeStyle = isEbb
+    ? `rgba(218, 240, 255, ${alpha})`
+    : `rgba(238, 255, 252, ${alpha})`;
   context.lineWidth = Math.max(1.6, viewWidth * 0.0028);
   context.stroke();
 
@@ -3096,7 +3191,8 @@ function drawElectricalPulses(time) {
       .map((id) => gameState.solenoids.find((item) => item.id === id))
       .filter(Boolean);
 
-    drawPulseShockwave(origin, pulse.elapsed, 0.68);
+    const shockDuration = pulse.phaseId === "EBB" ? 0.85 : 0.62;
+    drawPulseShockwave(origin, pulse.elapsed, shockDuration, pulse.phaseId);
 
     const surgeT = Math.min(1, pulse.elapsed / Math.max(0.01, pulse.surgeDuration));
     const boltFade = pulse.elapsed <= pulse.surgeDuration
@@ -3104,20 +3200,21 @@ function drawElectricalPulses(time) {
       : Math.max(0, 1 - (pulse.elapsed - pulse.surgeDuration) / 0.45);
 
     targets.forEach((targetCoil, index) => {
-      drawElectricSurgeBolt(origin, targetCoil, surgeT, boltFade * 0.95, index + 1, time);
+      drawElectricSurgeBolt(origin, targetCoil, surgeT, boltFade * 0.95, index + 1, time, pulse.phaseId);
       if (pulse.elapsed >= pulse.surgeDuration) {
-        drawPulseShockwave(targetCoil, pulse.elapsed - pulse.surgeDuration, 0.68);
+        drawPulseShockwave(targetCoil, pulse.elapsed - pulse.surgeDuration, shockDuration, pulse.phaseId);
       }
     });
 
     // Secondary cross-network arc ripple between connected target coils
     if (targets.length > 1 && pulse.elapsed >= pulse.surgeDuration) {
       const rippleElapsed = pulse.elapsed - pulse.surgeDuration;
-      const rippleT = Math.min(1, rippleElapsed / 0.28);
+      const rippleDuration = pulse.phaseId === "EBB" ? 0.42 : 0.26;
+      const rippleT = Math.min(1, rippleElapsed / rippleDuration);
       const rippleAlpha = Math.max(0, 1 - rippleElapsed / 0.55) * 0.72;
       for (let i = 0; i < targets.length; i += 1) {
         for (let j = i + 1; j < targets.length; j += 1) {
-          drawElectricSurgeBolt(targets[i], targets[j], rippleT, rippleAlpha, i * 3 + j + 7, time);
+          drawElectricSurgeBolt(targets[i], targets[j], rippleT, rippleAlpha, i * 3 + j + 7, time, pulse.phaseId);
         }
       }
     }
@@ -3161,8 +3258,9 @@ function drawInteractionStatusBanner(time) {
     bannerAlpha = 0.98;
   } else if (gameState.interaction.pulseBannerTimer > 0) {
     const count = gameState.interaction.pulseBannerCount;
-    statusText = `PULSE SENT · ${count} COIL${count > 1 ? "S" : ""} ENERGIZED`;
-    dotColor = "#e8fffb";
+    const tag = gameState.interaction.pulseBannerTag || "PULSE SENT";
+    statusText = `${tag} · ${count} COIL${count > 1 ? "S" : ""} ENERGIZED`;
+    dotColor = gameState.current.phase === "EBB" ? "#88ccff" : "#e8fffb";
     borderAlpha = 0.88;
     bannerAlpha = 0.98;
   } else if (gameState.interaction.pulseEmptyTimer > 0) {
@@ -3516,30 +3614,132 @@ function clearMovementKeys() {
   }
 }
 
-function drawReversingTideCurrents(time) {
-  const levelConfig = getCurrentLevelConfig();
-  if (levelConfig.tideStrength <= 0) {
+function drawCurrentShiftWarningBanner(time) {
+  const { phase, timeRemaining, warningActive, justShiftedTimer } = gameState.current;
+  if (!warningActive && justShiftedTimer <= 0) {
     return;
   }
 
-  const tideSpeed = Math.sin(time * 0.85);
-  const dir = tideSpeed >= 0 ? 1 : -1;
+  const phaseInfo = CURRENT_PHASES[phase];
+  let bannerText = "";
+  let strokeColor = "rgba(255, 194, 108, 0.88)";
+  let dotColor = "#ffd084";
+  let textColor = "#fff1d6";
+
+  if (warningActive) {
+    const countdown = Math.max(0.1, timeRemaining).toFixed(1);
+    bannerText = `⚠ CURRENT SHIFTING TO ${phaseInfo.nextLabel} IN ${countdown}s`;
+  } else {
+    const effectText = phase === "FLOOD" ? "FAST PULSE" : "SLOW PULSE";
+    bannerText = `CURRENT SHIFTED · ${phaseInfo.label} (${effectText})`;
+    strokeColor = phase === "FLOOD" ? "rgba(108, 248, 227, 0.88)" : "rgba(136, 204, 255, 0.88)";
+    dotColor = phase === "FLOOD" ? "#6cf8e3" : "#88ccff";
+    textColor = "#e8fffb";
+  }
+
+  let fontSize = Math.max(10, Math.round(viewWidth * 0.0138));
+  context.save();
+  context.textBaseline = "middle";
+  context.font = `700 ${fontSize}px "Trebuchet MS", "Segoe UI", sans-serif`;
+
+  const maxPillW = Math.max(130, viewWidth - 20);
+  let textW = context.measureText(bannerText).width;
+  const maxTextBudget = maxPillW - fontSize * 3;
+  if (textW > maxTextBudget && textW > 0) {
+    fontSize = Math.max(8, Math.floor(fontSize * (maxTextBudget / textW)));
+    context.font = `700 ${fontSize}px "Trebuchet MS", "Segoe UI", sans-serif`;
+    textW = context.measureText(bannerText).width;
+  }
+
+  const padX = fontSize * 0.85;
+  const dotR = Math.max(2.5, fontSize * 0.24);
+  const gap = fontSize * 0.5;
+  const pillW = Math.min(maxPillW, padX * 2 + dotR * 2 + gap + textW);
+  const pillH = Math.max(20, fontSize * 1.75);
+  const pillX = (viewWidth - pillW) * 0.5;
+  const pillY = PLAY_BOUNDS.bottom * viewHeight - pillH - Math.max(8, viewHeight * 0.016);
+  const pulse = warningActive ? 0.65 + 0.35 * Math.sin(time * 12) : Math.min(1, justShiftedTimer * 1.4);
+
+  context.globalAlpha = Math.max(0.15, pulse);
+  context.fillStyle = warningActive ? "rgba(42, 24, 10, 0.9)" : "rgba(4, 24, 38, 0.9)";
+  context.strokeStyle = strokeColor;
+  context.lineWidth = Math.max(1.2, viewWidth * 0.002);
+  drawRoundedRectPath(pillX, pillY, pillW, pillH, pillH * 0.48);
+  context.fill();
+  context.stroke();
+
+  context.fillStyle = dotColor;
+  context.beginPath();
+  context.arc(pillX + padX + dotR, pillY + pillH * 0.5, dotR, 0, Math.PI * 2);
+  context.fill();
+
+  context.fillStyle = textColor;
+  context.textAlign = "left";
+  context.fillText(bannerText, pillX + padX + dotR * 2 + gap, pillY + pillH * 0.52);
+
+  context.restore();
+}
+
+function drawReversingTideCurrents(time) {
+  const levelConfig = getCurrentLevelConfig();
+  const flow = gameState.current.visualFlow;
+  const dir = flow >= 0 ? 1 : -1;
+  const isFlood = gameState.current.phase === "FLOOD";
+  const speedScale = (0.18 + levelConfig.currentStrength * 2.2) * (Math.abs(flow) * 0.8 + 0.2);
 
   context.save();
-  context.strokeStyle = `rgba(116, 232, 255, ${0.14 + Math.abs(tideSpeed) * 0.14})`;
-  context.lineWidth = Math.max(1.2, viewWidth * 0.002);
+  context.strokeStyle = isFlood
+    ? `rgba(108, 248, 227, ${0.14 + Math.abs(flow) * 0.12})`
+    : `rgba(136, 204, 255, ${0.14 + Math.abs(flow) * 0.14})`;
+  context.lineWidth = Math.max(1.2, viewWidth * 0.0022);
   context.lineCap = "round";
 
-  for (let i = 0; i < 6; i += 1) {
-    const laneY = viewHeight * (0.14 + i * 0.12);
-    const span = viewWidth * 0.11;
-    const progress = (((time * 0.22 * dir) + i * 0.21) % 1 + 1) % 1;
-    const x1 = PLAY_BOUNDS.left * viewWidth + progress * (PLAY_BOUNDS.right - PLAY_BOUNDS.left) * viewWidth;
-    const x2 = x1 + dir * span * 0.45;
+  const playLeft = PLAY_BOUNDS.left * viewWidth;
+  const playTop = PLAY_BOUNDS.top * viewHeight;
+  const playWidth = (PLAY_BOUNDS.right - PLAY_BOUNDS.left) * viewWidth;
+  const playHeight = (PLAY_BOUNDS.bottom - PLAY_BOUNDS.top) * viewHeight;
+
+  context.beginPath();
+  context.rect(playLeft, playTop, playWidth, playHeight);
+  context.clip();
+
+  for (let i = 0; i < 8; i += 1) {
+    const laneY = viewHeight * (0.11 + i * 0.095);
+    const span = viewWidth * (0.065 + (i % 3) * 0.018);
+    const progress = (((time * speedScale * dir) + i * 0.17) % 1 + 1) % 1;
+    const x1 = playLeft + progress * playWidth;
+    const x2 = x1 + dir * span * 0.65;
     context.beginPath();
     context.moveTo(x1, laneY);
     context.lineTo(x2, laneY);
     context.stroke();
+
+    // Subtle directional chevron tip on each current streak
+    const tipSize = Math.max(3, viewWidth * 0.0045);
+    context.beginPath();
+    context.moveTo(x2 - dir * tipSize, laneY - tipSize * 0.65);
+    context.lineTo(x2, laneY);
+    context.lineTo(x2 - dir * tipSize, laneY + tipSize * 0.65);
+    context.stroke();
+  }
+
+  // Pulsing edge warning chevrons indicating upcoming current reversal direction
+  if (gameState.current.warningActive) {
+    const nextDir = -CURRENT_PHASES[gameState.current.phase].direction;
+    const warnAlpha = 0.28 + 0.35 * (0.5 + 0.5 * Math.sin(time * 12));
+    const edgeX = nextDir > 0 ? playLeft + viewWidth * 0.025 : (PLAY_BOUNDS.right * viewWidth) - viewWidth * 0.025;
+    const chevSize = Math.max(6, viewWidth * 0.01);
+    context.strokeStyle = `rgba(255, 202, 112, ${warnAlpha})`;
+    context.lineWidth = Math.max(1.8, viewWidth * 0.0028);
+
+    for (let row = 0; row < 3; row += 1) {
+      const cy = viewHeight * (0.26 + row * 0.18);
+      context.beginPath();
+      context.moveTo(edgeX - nextDir * chevSize, cy - chevSize);
+      context.lineTo(edgeX, cy);
+      context.lineTo(edgeX - nextDir * chevSize, cy + chevSize);
+      context.stroke();
+    }
   }
 
   context.restore();
@@ -3554,6 +3754,7 @@ function animate(timestamp) {
 
   if (gameState.phase === "playing") {
     gameState.timeRemaining = Math.max(0, gameState.timeRemaining - deltaSeconds);
+    updateCurrentCycle(deltaSeconds);
     syncHud();
     if (gameState.timeRemaining <= 0) {
       showResultScreen("failed", "Countdown expired! Reversing tides overwhelmed the solenoid array.");
@@ -3562,12 +3763,13 @@ function animate(timestamp) {
       updateSolenoids(deltaSeconds);
     }
   } else if (gameState.phase === "transition_success") {
+    updateCurrentCycle(deltaSeconds);
     updateSolenoids(deltaSeconds);
     gameState.successTransitionTimer = Math.max(0, gameState.successTransitionTimer - deltaSeconds);
     if (gameState.successTransitionTimer <= 0) {
       const msg = gameState.currentLevel === 1
         ? "Level 1 pin-lock unlocked! All 4 coils stabilized before the tides turned."
-        : "Level 2 pin-lock unlocked! You held the solenoid array steady against the reversing tides.";
+        : "Level 2 pin-lock unlocked! You held the solenoid array steady against the EBB and FLOOD tides.";
       showResultScreen("success", msg);
     }
   }
@@ -3579,6 +3781,7 @@ function animate(timestamp) {
   drawPlayer(gameState.elapsedSeconds);
   if (gameState.phase === "playing" || gameState.phase === "transition_success") {
     drawInteractionPrompt(gameState.elapsedSeconds);
+    drawCurrentShiftWarningBanner(gameState.elapsedSeconds);
   }
   window.requestAnimationFrame(animate);
 }

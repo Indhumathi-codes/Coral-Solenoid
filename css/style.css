@@ -131,6 +131,53 @@ h1 {
   text-shadow: 0 0 14px rgba(255, 102, 136, 0.72);
 }
 
+#hud .hud-current {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.55rem;
+  border: 1px solid rgba(108, 248, 227, 0.28);
+  border-radius: 999px;
+  background: rgba(6, 36, 48, 0.72);
+  transition: border-color 180ms ease, background 180ms ease, box-shadow 180ms ease;
+}
+
+#hud #current-state {
+  margin-left: 0.15rem;
+  font-weight: 800;
+}
+
+#hud .hud-current.is-flood #current-state {
+  color: #6cf8e3;
+}
+
+#hud .hud-current.is-ebb {
+  border-color: rgba(134, 198, 255, 0.34);
+}
+
+#hud .hud-current.is-ebb #current-state {
+  color: #88ccff;
+  text-shadow: 0 0 12px rgba(136, 204, 255, 0.5);
+}
+
+#hud .current-countdown {
+  margin-left: 0.1rem;
+  font-size: 0.88em;
+  color: #b7e4e2;
+  text-shadow: none;
+}
+
+#hud .hud-current.is-warning {
+  border-color: rgba(255, 194, 108, 0.85);
+  background: rgba(68, 42, 16, 0.68);
+  box-shadow: 0 0 16px rgba(255, 186, 94, 0.28);
+}
+
+#hud .hud-current.is-warning .current-countdown {
+  color: #ffd388;
+  font-weight: 800;
+}
+
 @keyframes damageShake {
   0%, 100% { transform: translateX(0); }
   20% { transform: translateX(-5px); }

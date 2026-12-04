@@ -28,6 +28,7 @@ const SOLENOID_INITIAL_COMPONENTS = [
 ];
 
 const gameState = {
+  started: false,
   score: 0,
   lives: 3,
   elapsedSeconds: 0,
@@ -95,6 +96,8 @@ const dpadButtons = Array.from(document.querySelectorAll(".dpad-btn[data-directi
 const touchActionButton = document.getElementById("touch-action-button");
 const touchActionStateLabel = document.getElementById("touch-action-state");
 const touchPulseButton = document.getElementById("touch-pulse-button");
+const storyIntroOverlay = document.getElementById("story-intro");
+const startGameButton = document.getElementById("start-game-button");
 
 let activeInputMode = window.matchMedia && window.matchMedia("(hover: none), (pointer: coarse)").matches
   ? "touch"
@@ -2896,8 +2899,31 @@ function normalizeControlKey(event) {
   return event.key.length === 1 ? event.key.toLowerCase() : event.key;
 }
 
+function startGame() {
+  if (gameState.started) {
+    return;
+  }
+  gameState.started = true;
+  clearMovementKeys();
+  if (storyIntroOverlay) {
+    storyIntroOverlay.hidden = true;
+  }
+  if (document.activeElement instanceof HTMLElement) {
+    document.activeElement.blur();
+  }
+}
+
 function handleKeyDown(event) {
   if (event.ctrlKey || event.metaKey || event.altKey) {
+    return;
+  }
+
+  if (!gameState.started) {
+    if (event.key === "Enter" && document.activeElement !== startGameButton) {
+      event.preventDefault();
+      activeInputMode = "keyboard";
+      startGame();
+    }
     return;
   }
 
@@ -3010,6 +3036,9 @@ function initializeTouchControls() {
 
   for (const button of dpadButtons) {
     button.addEventListener("pointerdown", (event) => {
+      if (!gameState.started) {
+        return;
+      }
       event.preventDefault();
       activeInputMode = "touch";
       activeTouchPointers.set(event.pointerId, button.dataset.direction);
@@ -3019,6 +3048,9 @@ function initializeTouchControls() {
 
   if (touchActionButton) {
     touchActionButton.addEventListener("pointerdown", (event) => {
+      if (!gameState.started) {
+        return;
+      }
       event.preventDefault();
       activeInputMode = "touch";
       if (!activeActionPointers.has(event.pointerId)) {
@@ -3037,6 +3069,9 @@ function initializeTouchControls() {
 
   if (touchPulseButton) {
     touchPulseButton.addEventListener("pointerdown", (event) => {
+      if (!gameState.started) {
+        return;
+      }
       event.preventDefault();
       activeInputMode = "touch";
       if (!activePulsePointers.has(event.pointerId)) {
@@ -3074,16 +3109,23 @@ function animate(timestamp) {
   gameState.lastFrameTime = timestamp;
   gameState.elapsedSeconds += deltaSeconds;
 
-  updatePlayer(deltaSeconds);
-  updateSolenoids(deltaSeconds);
+  if (gameState.started) {
+    updatePlayer(deltaSeconds);
+    updateSolenoids(deltaSeconds);
+  }
   drawBackground(gameState.elapsedSeconds);
   drawPlayBounds();
   drawSolenoids(gameState.elapsedSeconds);
   drawPlayer(gameState.elapsedSeconds);
-  drawInteractionPrompt(gameState.elapsedSeconds);
+  if (gameState.started) {
+    drawInteractionPrompt(gameState.elapsedSeconds);
+  }
   window.requestAnimationFrame(animate);
 }
 
+if (startGameButton) {
+  startGameButton.addEventListener("click", startGame);
+}
 window.addEventListener("keydown", handleKeyDown);
 window.addEventListener("keyup", handleKeyUp);
 window.addEventListener("blur", clearMovementKeys);

@@ -21,6 +21,29 @@
       <canvas id="game-canvas" width="800" height="600" aria-label="Underwater game area">
         Your browser does not support the HTML canvas.
       </canvas>
+
+      <section id="touch-controls" aria-label="Touchscreen controls">
+        <div class="dpad" role="group" aria-label="Movement controls">
+          <button type="button" class="touch-btn dpad-btn dpad-up" data-direction="up" aria-label="Move up">
+            <span class="dpad-arrow" aria-hidden="true">&#9650;</span>
+          </button>
+          <button type="button" class="touch-btn dpad-btn dpad-left" data-direction="left" aria-label="Move left">
+            <span class="dpad-arrow" aria-hidden="true">&#9664;</span>
+          </button>
+          <div class="dpad-center" aria-hidden="true"></div>
+          <button type="button" class="touch-btn dpad-btn dpad-right" data-direction="right" aria-label="Move right">
+            <span class="dpad-arrow" aria-hidden="true">&#9654;</span>
+          </button>
+          <button type="button" class="touch-btn dpad-btn dpad-down" data-direction="down" aria-label="Move down">
+            <span class="dpad-arrow" aria-hidden="true">&#9660;</span>
+          </button>
+        </div>
+
+        <button type="button" id="touch-action-button" class="touch-btn action-btn" aria-label="Engage or disengage nearby coil">
+          <span class="action-label">ACTION</span>
+          <span class="action-state" id="touch-action-state">STANDBY</span>
+        </button>
+      </section>
     </main>
   </body>
 </html>

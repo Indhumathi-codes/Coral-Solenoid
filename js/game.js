@@ -68,6 +68,8 @@ const gameState = {
 
 const pressedKeys = new Set();
 const heldInteractionKeys = new Set();
+const activeTouchPointers = new Map();
+const activeActionPointers = new Set();
 const MOVEMENT_KEY_MAP = {
   ArrowLeft: "left",
   ArrowRight: "right",
@@ -78,6 +80,16 @@ const MOVEMENT_KEY_MAP = {
   w: "up",
   s: "down"
 };
+
+const touchControlsElement = document.getElementById("touch-controls");
+const dpadButtons = Array.from(document.querySelectorAll(".dpad-btn[data-direction]"));
+const touchActionButton = document.getElementById("touch-action-button");
+const touchActionStateLabel = document.getElementById("touch-action-state");
+
+let activeInputMode = window.matchMedia && window.matchMedia("(hover: none), (pointer: coarse)").matches
+  ? "touch"
+  : "keyboard";
+let lastTouchButtonStateKey = "";
 
 const INTERACTION_SPARKS = Array.from({ length: 24 }, () => ({
   active: false,
@@ -1436,9 +1448,13 @@ function drawBackground(time) {
   drawAtmosphericVignette();
 }
 
+function isDirectionActive(direction) {
+  return pressedKeys.has(direction) || isTouchDirectionHeld(direction);
+}
+
 function getMovementInput() {
-  const x = (pressedKeys.has("right") ? 1 : 0) - (pressedKeys.has("left") ? 1 : 0);
-  const y = (pressedKeys.has("down") ? 1 : 0) - (pressedKeys.has("up") ? 1 : 0);
+  const x = (isDirectionActive("right") ? 1 : 0) - (isDirectionActive("left") ? 1 : 0);
+  const y = (isDirectionActive("down") ? 1 : 0) - (isDirectionActive("up") ? 1 : 0);
 
   if (x === 0 && y === 0) {
     return { x: 0, y: 0 };
@@ -1895,12 +1911,37 @@ function triggerSolenoidInteraction() {
   return true;
 }
 
+function updateTouchControlsUI(target) {
+  if (!touchActionButton || !touchActionStateLabel) {
+    return;
+  }
+
+  const stateKey = target ? `${target.id}:${target.active}` : "none";
+  if (stateKey === lastTouchButtonStateKey) {
+    return;
+  }
+  lastTouchButtonStateKey = stateKey;
+
+  if (target) {
+    const actionLabel = target.active ? "DISENGAGE" : "ENGAGE";
+    touchActionButton.classList.add("is-available");
+    touchActionButton.classList.toggle("is-engaged", target.active);
+    touchActionStateLabel.textContent = actionLabel;
+    touchActionButton.setAttribute("aria-label", `${actionLabel} ${target.label}`);
+  } else {
+    touchActionButton.classList.remove("is-available", "is-engaged");
+    touchActionStateLabel.textContent = "STANDBY";
+    touchActionButton.setAttribute("aria-label", "Engage or disengage nearby coil");
+  }
+}
+
 function updateSolenoids(deltaSeconds) {
   const nearest = findNearestInteractableSolenoid();
   const playerCenter = getPlayerScreenCenter(false);
 
   gameState.interaction.targetId = nearest ? nearest.component.id : null;
   gameState.interaction.targetProximity = nearest ? nearest.proximity : 0;
+  updateTouchControlsUI(nearest ? nearest.component : null);
   gameState.interaction.promptFlashTimer = Math.max(0, gameState.interaction.promptFlashTimer - deltaSeconds);
   gameState.interaction.subFlashTimer = Math.max(0, gameState.interaction.subFlashTimer - deltaSeconds);
   gameState.interaction.searchPingTimer = Math.max(0, gameState.interaction.searchPingTimer - deltaSeconds);
@@ -2244,15 +2285,16 @@ function drawInteractionStatusBanner(time) {
   const target = gameState.solenoids.find((item) => item.id === gameState.interaction.targetId);
   let fontSize = Math.max(10, Math.round(viewWidth * 0.0135));
   const bannerY = Math.max(6, PLAY_BOUNDS.top * viewHeight * 0.2);
+  const interactHint = activeInputMode === "touch" ? "TAP ACTION" : "PRESS E OR SPACE";
 
-  let statusText = "APPROACH A COIL · PRESS E OR SPACE";
+  let statusText = `APPROACH A COIL · ${interactHint}`;
   let dotColor = "rgba(108, 248, 227, 0.55)";
   let borderAlpha = 0.28;
   let bannerAlpha = gameState.interaction.hasInteracted ? 0.62 : 0.88;
 
   if (target) {
     const stateLabel = target.active ? "ENGAGED" : "STANDBY";
-    statusText = `${target.label} (${stateLabel}) · PRESS E OR SPACE`;
+    statusText = `${target.label} (${stateLabel}) · ${interactHint}`;
     dotColor = target.active ? "#a8ffeb" : "#6cf8e3";
     borderAlpha = 0.65;
     bannerAlpha = 0.95;
@@ -2318,7 +2360,7 @@ function drawInteractionPrompt(time) {
   const flashScale = flashProgress > 0 ? 1 + flashProgress * 0.08 : 1;
   const fontSize = Math.max(11, Math.round(viewWidth * 0.0155));
   const actionLabel = target.active ? "DISENGAGE" : "ENGAGE";
-  const keyText = "E / SPACE";
+  const keyText = activeInputMode === "touch" ? "ACTION" : "E / SPACE";
 
   context.save();
   context.font = `700 ${fontSize}px "Trebuchet MS", "Segoe UI", sans-serif`;
@@ -2398,6 +2440,7 @@ function handleKeyDown(event) {
 
   if (INTERACTION_KEYS.has(normalizedKey)) {
     event.preventDefault();
+    activeInputMode = "keyboard";
     if (!event.repeat && !heldInteractionKeys.has(normalizedKey)) {
       heldInteractionKeys.add(normalizedKey);
       triggerSolenoidInteraction();
@@ -2413,6 +2456,7 @@ function handleKeyDown(event) {
   if (event.key.startsWith("Arrow")) {
     event.preventDefault();
   }
+  activeInputMode = "keyboard";
   pressedKeys.add(action);
 }
 
@@ -2430,9 +2474,97 @@ function handleKeyUp(event) {
   }
 }
 
+function syncDpadVisualState() {
+  for (const button of dpadButtons) {
+    const direction = button.dataset.direction;
+    button.classList.toggle("is-pressed", isTouchDirectionHeld(direction));
+  }
+}
+
+function isTouchDirectionHeld(direction) {
+  for (const activeDir of activeTouchPointers.values()) {
+    if (activeDir === direction) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function handleTouchPointerMove(event) {
+  if (!activeTouchPointers.has(event.pointerId)) {
+    return;
+  }
+  const element = document.elementFromPoint(event.clientX, event.clientY);
+  const dpadBtn = element ? element.closest(".dpad-btn[data-direction]") : null;
+  if (dpadBtn && dpadBtn.dataset.direction) {
+    const nextDirection = dpadBtn.dataset.direction;
+    if (activeTouchPointers.get(event.pointerId) !== nextDirection) {
+      activeTouchPointers.set(event.pointerId, nextDirection);
+      syncDpadVisualState();
+    }
+  }
+}
+
+function handleTouchPointerEnd(event) {
+  if (activeTouchPointers.delete(event.pointerId)) {
+    syncDpadVisualState();
+  }
+  if (activeActionPointers.delete(event.pointerId) && activeActionPointers.size === 0 && touchActionButton) {
+    touchActionButton.classList.remove("is-pressed");
+  }
+}
+
+function preventTouchScroll(event) {
+  event.preventDefault();
+}
+
+function initializeTouchControls() {
+  canvas.addEventListener("touchstart", preventTouchScroll, { passive: false });
+  canvas.addEventListener("touchmove", preventTouchScroll, { passive: false });
+
+  if (!touchControlsElement) {
+    return;
+  }
+
+  touchControlsElement.addEventListener("touchstart", preventTouchScroll, { passive: false });
+  touchControlsElement.addEventListener("touchmove", preventTouchScroll, { passive: false });
+  touchControlsElement.addEventListener("contextmenu", (event) => event.preventDefault());
+
+  for (const button of dpadButtons) {
+    button.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      activeInputMode = "touch";
+      activeTouchPointers.set(event.pointerId, button.dataset.direction);
+      syncDpadVisualState();
+    });
+  }
+
+  if (touchActionButton) {
+    touchActionButton.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      activeInputMode = "touch";
+      if (!activeActionPointers.has(event.pointerId)) {
+        activeActionPointers.add(event.pointerId);
+        touchActionButton.classList.add("is-pressed");
+        triggerSolenoidInteraction();
+      }
+    });
+  }
+
+  window.addEventListener("pointermove", handleTouchPointerMove);
+  window.addEventListener("pointerup", handleTouchPointerEnd);
+  window.addEventListener("pointercancel", handleTouchPointerEnd);
+}
+
 function clearMovementKeys() {
   pressedKeys.clear();
   heldInteractionKeys.clear();
+  activeTouchPointers.clear();
+  activeActionPointers.clear();
+  syncDpadVisualState();
+  if (touchActionButton) {
+    touchActionButton.classList.remove("is-pressed");
+  }
 }
 
 function animate(timestamp) {
@@ -2460,6 +2592,7 @@ document.addEventListener("visibilitychange", () => {
     clearMovementKeys();
   }
 });
+initializeTouchControls();
 window.addEventListener("resize", resizeCanvas);
 resizeCanvas();
 window.requestAnimationFrame(animate);

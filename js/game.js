@@ -48,6 +48,42 @@ const CURRENT_PHASES = {
   }
 };
 
+const LEVEL_2_BARRIER_TEMPLATES = [
+  {
+    id: "barrier-center",
+    startX: 0.5,
+    startY: 0.21,
+    endX: 0.5,
+    endY: 0.67,
+    halfWidth: 0.022,
+    halfHeight: 0.066,
+    cycleSeconds: 6.2,
+    phaseOffset: 0
+  },
+  {
+    id: "barrier-west",
+    startX: 0.14,
+    startY: 0.45,
+    endX: 0.36,
+    endY: 0.45,
+    halfWidth: 0.052,
+    halfHeight: 0.022,
+    cycleSeconds: 5.4,
+    phaseOffset: 0.1
+  },
+  {
+    id: "barrier-east",
+    startX: 0.86,
+    startY: 0.45,
+    endX: 0.64,
+    endY: 0.45,
+    halfWidth: 0.052,
+    halfHeight: 0.022,
+    cycleSeconds: 5.4,
+    phaseOffset: 0.35
+  }
+];
+
 const LEVEL_CONFIGS = {
   1: {
     number: 1,
@@ -58,6 +94,7 @@ const LEVEL_CONFIGS = {
     currentStrength: 0.048,
     currentCycleSeconds: 11,
     warningSeconds: 3,
+    hasBarriers: false,
     baseBonus: 250
   },
   2: {
@@ -69,6 +106,7 @@ const LEVEL_CONFIGS = {
     currentStrength: 0.09,
     currentCycleSeconds: 9,
     warningSeconds: 3,
+    hasBarriers: true,
     baseBonus: 400
   }
 };
@@ -81,6 +119,7 @@ const gameState = {
   lives: 3,
   timeRemaining: LEVEL_CONFIGS[1].timeLimitSeconds,
   successTransitionTimer: 0,
+  barrierElapsed: 0,
   elapsedSeconds: 0,
   lastFrameTime: 0,
   current: {
@@ -104,8 +143,10 @@ const gameState = {
     facing: 1,
     facingVisual: 1,
     tilt: 0,
-    thrust: 0
+    thrust: 0,
+    invulnTimer: 0
   },
+  barriers: [],
   solenoids: SOLENOID_INITIAL_COMPONENTS.map((component) => ({
     ...component,
     engaged: false,
@@ -209,7 +250,7 @@ const INTERACTION_SPARKS = Array.from({ length: 24 }, () => ({
   radius: 1.5,
   life: 0,
   maxLife: 0.4,
-  activeColor: true
+  colorMode: "engaged"
 }));
 
 const PLAYER_WAKE_BUBBLES = Array.from({ length: 14 }, () => ({
@@ -1600,6 +1641,7 @@ function spawnWakeBubble(x, y, dirX) {
 
 function updatePlayer(deltaSeconds) {
   const player = gameState.player;
+  player.invulnTimer = Math.max(0, player.invulnTimer - deltaSeconds);
   const input = getMovementInput();
   const hasInput = input.x !== 0 || input.y !== 0;
   const aspect = viewWidth / Math.max(1, viewHeight);
@@ -1811,6 +1853,9 @@ function drawPlayer(time) {
   drawPlayerWake();
 
   context.save();
+  if (player.invulnTimer > 0) {
+    context.globalAlpha = 0.42 + 0.58 * (0.5 + 0.5 * Math.sin(time * 28));
+  }
   context.translate(px, py);
   const flipScale = Math.abs(player.facingVisual) < 0.12 ? (player.facingVisual >= 0 ? 0.12 : -0.12) : player.facingVisual;
   context.scale(flipScale, 1);
@@ -1963,7 +2008,7 @@ function getPlayerScreenCenter(includeHover = false) {
   };
 }
 
-function spawnInteractionSparks(x, y, isEngaged) {
+function spawnInteractionSparks(x, y, colorMode) {
   let spawned = 0;
   for (const spark of INTERACTION_SPARKS) {
     if (spark.active) {
@@ -1979,7 +2024,7 @@ function spawnInteractionSparks(x, y, isEngaged) {
     spark.radius = Math.max(1.3, viewWidth * (0.002 + Math.random() * 0.0014));
     spark.life = 0;
     spark.maxLife = 0.28 + Math.random() * 0.18;
-    spark.activeColor = isEngaged;
+    spark.colorMode = colorMode === "hazard" ? "hazard" : colorMode ? "engaged" : "disengaged";
     spawned += 1;
     if (spawned >= 7) {
       return;
@@ -2211,7 +2256,7 @@ function showResultScreen(outcome, message) {
   }
 }
 
-function applyLifePenalty(reason) {
+function applyLifePenalty(reason, failureMessage = "Out of lives! Incorrect pulses overloaded your submersible.") {
   gameState.lives = Math.max(0, gameState.lives - 1);
   gameState.interaction.errorFlashTimer = 0.85;
   gameState.interaction.errorBannerText = reason;
@@ -2220,7 +2265,7 @@ function applyLifePenalty(reason) {
   triggerDamageVisuals();
 
   if (gameState.lives <= 0) {
-    showResultScreen("failed", "Out of lives! Incorrect pulses overloaded your submersible.");
+    showResultScreen("failed", failureMessage);
   }
 }
 
@@ -2361,8 +2406,8 @@ function updateTutorialState() {
     if (gameState.currentLevel === 2) {
       if (step === 2) {
         tutorialInstruction.textContent = isTouch
-          ? "Reversing tides active! Engage Coils A, C & D (keep B disengaged) using the D-Pad and ACTION."
-          : "Reversing tides active! Engage Coils A, C & D (keep B disengaged) using WASD/Arrows and E/Space.";
+          ? "Avoid calcifying tide barriers! Engage Coils A, C & D (keep B off) using D-Pad and ACTION."
+          : "Avoid calcifying tide barriers! Engage Coils A, C & D (keep B off) using WASD/Arrows and E/Space.";
       } else if (step === 3) {
         tutorialInstruction.textContent = isTouch
           ? "Target combination A, C, D locked! Tap PULSE (or ACTION away from coils) to unlock Level 2."
@@ -2409,6 +2454,7 @@ function loadLevel(levelNumber, options = {}) {
   gameState.lives = 3;
   gameState.timeRemaining = config.timeLimitSeconds;
   gameState.successTransitionTimer = 0;
+  gameState.barrierElapsed = 0;
 
   gameState.current.phase = "FLOOD";
   gameState.current.cycleDuration = config.currentCycleSeconds;
@@ -2425,6 +2471,21 @@ function loadLevel(levelNumber, options = {}) {
   gameState.player.facingVisual = 1;
   gameState.player.tilt = 0;
   gameState.player.thrust = 0;
+  gameState.player.invulnTimer = 0;
+
+  gameState.barriers = config.hasBarriers
+    ? LEVEL_2_BARRIER_TEMPLATES.map((template) => ({
+      ...template,
+      x: template.startX,
+      y: template.startY,
+      calcified: false,
+      calcifyBlend: 0,
+      aboutToMove: false,
+      moveDirX: 0,
+      moveDirY: 0,
+      hitFlashTimer: 0
+    }))
+    : [];
 
   for (const coil of gameState.solenoids) {
     coil.engaged = false;
@@ -2909,9 +2970,13 @@ function drawInteractionSparks() {
     }
     const progress = spark.life / spark.maxLife;
     const alpha = (1 - progress) * 0.9;
-    context.fillStyle = spark.activeColor
-      ? `rgba(176, 255, 234, ${alpha})`
-      : `rgba(132, 228, 255, ${alpha})`;
+    if (spark.colorMode === "hazard") {
+      context.fillStyle = `rgba(255, 130, 156, ${alpha})`;
+    } else if (spark.colorMode === "engaged") {
+      context.fillStyle = `rgba(176, 255, 234, ${alpha})`;
+    } else {
+      context.fillStyle = `rgba(132, 228, 255, ${alpha})`;
+    }
     context.beginPath();
     context.arc(spark.x, spark.y, spark.radius * (1 - progress * 0.45), 0, Math.PI * 2);
     context.fill();
@@ -3745,6 +3810,251 @@ function drawReversingTideCurrents(time) {
   context.restore();
 }
 
+function evaluateBarrierMotion(barrier, elapsed) {
+  const progress = ((elapsed / barrier.cycleSeconds + barrier.phaseOffset) % 1 + 1) % 1;
+  const dx = barrier.endX - barrier.startX;
+  const dy = barrier.endY - barrier.startY;
+  const len = Math.max(0.0001, Math.hypot(dx, dy));
+  const ux = dx / len;
+  const uy = dy / len;
+
+  if (progress < 0.36) {
+    const t = 0.5 - 0.5 * Math.cos(Math.PI * (progress / 0.36));
+    return { t, calcified: false, aboutToMove: false, dirX: ux, dirY: uy };
+  }
+  if (progress < 0.5) {
+    return { t: 1, calcified: true, aboutToMove: progress > 0.41, dirX: -ux, dirY: -uy };
+  }
+  if (progress < 0.86) {
+    const t = 1 - (0.5 - 0.5 * Math.cos(Math.PI * ((progress - 0.5) / 0.36)));
+    return { t, calcified: false, aboutToMove: false, dirX: -ux, dirY: -uy };
+  }
+  return { t: 0, calcified: true, aboutToMove: progress > 0.91, dirX: ux, dirY: uy };
+}
+
+function updateBarriers(deltaSeconds) {
+  const levelConfig = getCurrentLevelConfig();
+  if (!levelConfig.hasBarriers || gameState.barriers.length === 0) {
+    return;
+  }
+
+  gameState.barrierElapsed += deltaSeconds;
+  const blend = 1 - Math.exp(-10 * deltaSeconds);
+  const player = gameState.player;
+  const px = player.x * viewWidth;
+  const py = player.y * viewHeight;
+  const hitRadius = player.halfHeight * viewHeight * 0.8;
+  const limits = getPlayableLimits(player);
+
+  for (const barrier of gameState.barriers) {
+    const motion = evaluateBarrierMotion(barrier, gameState.barrierElapsed);
+    barrier.x = barrier.startX + (barrier.endX - barrier.startX) * motion.t;
+    barrier.y = barrier.startY + (barrier.endY - barrier.startY) * motion.t;
+    barrier.calcified = motion.calcified;
+    barrier.aboutToMove = motion.aboutToMove;
+    barrier.moveDirX = motion.dirX;
+    barrier.moveDirY = motion.dirY;
+    barrier.calcifyBlend += ((motion.calcified ? 1 : 0) - barrier.calcifyBlend) * blend;
+    barrier.hitFlashTimer = Math.max(0, barrier.hitFlashTimer - deltaSeconds);
+
+    if (gameState.phase !== "playing" || player.invulnTimer > 0) {
+      continue;
+    }
+
+    const bx = barrier.x * viewWidth;
+    const by = barrier.y * viewHeight;
+    const bw = barrier.halfWidth * viewWidth;
+    const bh = barrier.halfHeight * viewHeight;
+
+    const closestX = Math.max(bx - bw, Math.min(px, bx + bw));
+    const closestY = Math.max(by - bh, Math.min(py, by + bh));
+    const dx = px - closestX;
+    const dy = py - closestY;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist <= hitRadius) {
+      player.invulnTimer = 1.35;
+      barrier.hitFlashTimer = 0.55;
+
+      let pushX = dx;
+      let pushY = dy;
+      if (Math.hypot(pushX, pushY) < 0.5) {
+        pushX = px - bx;
+        pushY = py - by;
+      }
+      const pushMag = Math.max(0.001, Math.hypot(pushX, pushY));
+      const nx = pushX / pushMag;
+      const ny = pushY / pushMag;
+
+      player.vx = nx * 0.28;
+      player.vy = ny * 0.28;
+      player.x = Math.max(limits.minX, Math.min(limits.maxX, player.x + nx * 0.032));
+      player.y = Math.max(limits.minY, Math.min(limits.maxY, player.y + ny * 0.032));
+
+      spawnInteractionSparks(closestX, closestY, "hazard");
+      applyLifePenalty(
+        "HIT CALCIFYING BARRIER · -1 LIFE",
+        "Submersible hull breached by calcifying tide barriers!"
+      );
+      return;
+    }
+  }
+}
+
+function drawBarrierDangerZone(barrier, time) {
+  const x1 = barrier.startX * viewWidth;
+  const y1 = barrier.startY * viewHeight;
+  const x2 = barrier.endX * viewWidth;
+  const y2 = barrier.endY * viewHeight;
+  const bw = barrier.halfWidth * viewWidth;
+  const bh = barrier.halfHeight * viewHeight;
+  const corridorWidth = Math.min(bw, bh) * 2.15;
+  const pulse = 0.65 + 0.35 * Math.sin(time * 3.4);
+
+  context.save();
+  context.lineCap = "round";
+
+  // Translucent danger corridor indicating timed barrier sweep zone
+  context.strokeStyle = `rgba(255, 102, 130, ${0.09 + 0.04 * pulse})`;
+  context.lineWidth = corridorWidth;
+  context.beginPath();
+  context.moveTo(x1, y1);
+  context.lineTo(x2, y2);
+  context.stroke();
+
+  // Dashed hazard guide track
+  context.strokeStyle = `rgba(255, 146, 166, ${0.26 + 0.12 * pulse})`;
+  context.lineWidth = Math.max(1.2, viewWidth * 0.0018);
+  context.setLineDash([Math.max(5, viewWidth * 0.008), Math.max(6, viewWidth * 0.01)]);
+  context.beginPath();
+  context.moveTo(x1, y1);
+  context.lineTo(x2, y2);
+  context.stroke();
+  context.setLineDash([]);
+
+  // Endpoint mineral anchor nodes
+  const anchorR = Math.max(3, viewWidth * 0.0045);
+  context.fillStyle = "rgba(255, 138, 160, 0.38)";
+  context.beginPath();
+  context.arc(x1, y1, anchorR, 0, Math.PI * 2);
+  context.arc(x2, y2, anchorR, 0, Math.PI * 2);
+  context.fill();
+
+  context.restore();
+}
+
+function drawCalcifyingBarriers(time) {
+  const levelConfig = getCurrentLevelConfig();
+  if (!levelConfig.hasBarriers || gameState.barriers.length === 0) {
+    return;
+  }
+
+  for (const barrier of gameState.barriers) {
+    drawBarrierDangerZone(barrier, time);
+  }
+
+  for (const barrier of gameState.barriers) {
+    const bx = barrier.x * viewWidth;
+    const by = barrier.y * viewHeight;
+    const bw = barrier.halfWidth * viewWidth;
+    const bh = barrier.halfHeight * viewHeight;
+    const calcify = barrier.calcifyBlend;
+    const hitFlash = barrier.hitFlashTimer > 0 ? barrier.hitFlashTimer / 0.55 : 0;
+    const pulse = 0.65 + 0.35 * Math.sin(time * 4.5 + barrier.phaseOffset * 10);
+
+    context.save();
+
+    // Danger aura around moving barrier
+    const auraR = Math.max(bw, bh) * (1.55 + calcify * 0.25 + hitFlash * 0.35);
+    const aura = context.createRadialGradient(bx, by, Math.min(bw, bh) * 0.3, bx, by, auraR);
+    aura.addColorStop(0, `rgba(255, 96, 132, ${0.22 + calcify * 0.16 + hitFlash * 0.32})`);
+    aura.addColorStop(1, "rgba(0, 0, 0, 0)");
+    context.fillStyle = aura;
+    context.beginPath();
+    context.arc(bx, by, auraR, 0, Math.PI * 2);
+    context.fill();
+
+    // Outer hazard perimeter ring
+    const pad = Math.max(4, viewWidth * 0.006);
+    context.strokeStyle = `rgba(255, 132, 156, ${0.42 + calcify * 0.32 * pulse + hitFlash * 0.35})`;
+    context.lineWidth = Math.max(1.2, viewWidth * (0.0018 + calcify * 0.001));
+    drawRoundedRectPath(bx - bw - pad, by - bh - pad, (bw + pad) * 2, (bh + pad) * 2, Math.min(bw, bh) * 0.45);
+    context.stroke();
+
+    // Calcified limestone & coral barrier body
+    const bodyGrad = context.createLinearGradient(bx - bw, by - bh, bx + bw, by + bh);
+    bodyGrad.addColorStop(0, "#3a2232");
+    bodyGrad.addColorStop(0.5, calcify > 0.4 ? "#8d4358" : "#6a3448");
+    bodyGrad.addColorStop(1, "#2a1926");
+    context.fillStyle = bodyGrad;
+    context.strokeStyle = hitFlash > 0 ? "#ffdce4" : calcify > 0.5 ? "#ff9fb2" : "#e3788f";
+    context.lineWidth = Math.max(1.6, viewWidth * 0.0024);
+    drawRoundedRectPath(bx - bw, by - bh, bw * 2, bh * 2, Math.min(bw, bh) * 0.38);
+    context.fill();
+    context.stroke();
+
+    // Calcified mineral spines along the long axis
+    const isVertical = bh > bw;
+    const spineCount = 4;
+    const spineExtend = Math.min(bw, bh) * (0.28 + calcify * 0.25);
+    context.fillStyle = calcify > 0.5 ? "#ffb4c4" : "#d97b91";
+    for (let i = 0; i < spineCount; i += 1) {
+      const ratio = (i / (spineCount - 1) - 0.5) * 1.45;
+      for (const side of [-1, 1]) {
+        context.beginPath();
+        if (isVertical) {
+          const sy = by + ratio * bh;
+          const sx = bx + side * bw;
+          context.moveTo(sx, sy - spineExtend * 0.55);
+          context.lineTo(sx + side * spineExtend, sy);
+          context.lineTo(sx, sy + spineExtend * 0.55);
+        } else {
+          const sx = bx + ratio * bw;
+          const sy = by + side * bh;
+          context.moveTo(sx - spineExtend * 0.55, sy);
+          context.lineTo(sx, sy + side * spineExtend);
+          context.lineTo(sx + spineExtend * 0.55, sy);
+        }
+        context.closePath();
+        context.fill();
+      }
+    }
+
+    // Glowing calcifying core vein
+    context.strokeStyle = `rgba(255, 198, 210, ${0.5 + calcify * 0.4 * pulse})`;
+    context.lineWidth = Math.max(1.5, Math.min(bw, bh) * 0.22);
+    context.lineCap = "round";
+    context.beginPath();
+    if (isVertical) {
+      context.moveTo(bx, by - bh * 0.58);
+      context.lineTo(bx, by + bh * 0.58);
+    } else {
+      context.moveTo(bx - bw * 0.58, by);
+      context.lineTo(bx + bw * 0.58, by);
+    }
+    context.stroke();
+
+    // Pre-movement directional indicator before barrier sweeps
+    if (barrier.aboutToMove) {
+      const arrowDist = (isVertical ? bh : bw) + pad * 2.2;
+      const ax = bx + barrier.moveDirX * arrowDist;
+      const ay = by + barrier.moveDirY * arrowDist;
+      const chev = Math.max(4, viewWidth * 0.007);
+      const perpX = -barrier.moveDirY;
+      const perpY = barrier.moveDirX;
+      context.strokeStyle = `rgba(255, 212, 136, ${0.55 + 0.45 * Math.sin(time * 14)})`;
+      context.lineWidth = Math.max(1.6, viewWidth * 0.0024);
+      context.beginPath();
+      context.moveTo(ax - barrier.moveDirX * chev + perpX * chev, ay - barrier.moveDirY * chev + perpY * chev);
+      context.lineTo(ax, ay);
+      context.lineTo(ax - barrier.moveDirX * chev - perpX * chev, ay - barrier.moveDirY * chev - perpY * chev);
+      context.stroke();
+    }
+
+    context.restore();
+  }
+}
+
 function animate(timestamp) {
   const deltaSeconds = gameState.lastFrameTime
     ? Math.min(0.1, Math.max(0, (timestamp - gameState.lastFrameTime) / 1000))
@@ -3760,10 +4070,12 @@ function animate(timestamp) {
       showResultScreen("failed", "Countdown expired! Reversing tides overwhelmed the solenoid array.");
     } else {
       updatePlayer(deltaSeconds);
+      updateBarriers(deltaSeconds);
       updateSolenoids(deltaSeconds);
     }
   } else if (gameState.phase === "transition_success") {
     updateCurrentCycle(deltaSeconds);
+    updateBarriers(deltaSeconds);
     updateSolenoids(deltaSeconds);
     gameState.successTransitionTimer = Math.max(0, gameState.successTransitionTimer - deltaSeconds);
     if (gameState.successTransitionTimer <= 0) {
@@ -3777,6 +4089,7 @@ function animate(timestamp) {
   drawBackground(gameState.elapsedSeconds);
   drawReversingTideCurrents(gameState.elapsedSeconds);
   drawPlayBounds();
+  drawCalcifyingBarriers(gameState.elapsedSeconds);
   drawSolenoids(gameState.elapsedSeconds);
   drawPlayer(gameState.elapsedSeconds);
   if (gameState.phase === "playing" || gameState.phase === "transition_success") {

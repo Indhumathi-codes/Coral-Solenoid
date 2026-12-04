@@ -50,17 +50,24 @@ const gameState = {
     ...component,
     active: false,
     highlight: 0,
+    approach: 0,
     chargeGlow: 0,
-    feedbackTimer: 0
+    feedbackTimer: 0,
+    pingHintTimer: 0
   })),
   interaction: {
     targetId: null,
     targetProximity: 0,
-    promptFlashTimer: 0
+    promptFlashTimer: 0,
+    subReadyGlow: 0,
+    subFlashTimer: 0,
+    searchPingTimer: 0,
+    hasInteracted: false
   }
 };
 
 const pressedKeys = new Set();
+const heldInteractionKeys = new Set();
 const MOVEMENT_KEY_MAP = {
   ArrowLeft: "left",
   ArrowRight: "right",
@@ -71,6 +78,18 @@ const MOVEMENT_KEY_MAP = {
   w: "up",
   s: "down"
 };
+
+const INTERACTION_SPARKS = Array.from({ length: 24 }, () => ({
+  active: false,
+  x: 0,
+  y: 0,
+  vx: 0,
+  vy: 0,
+  radius: 1.5,
+  life: 0,
+  maxLife: 0.4,
+  activeColor: true
+}));
 
 const PLAYER_WAKE_BUBBLES = Array.from({ length: 14 }, () => ({
   active: false,
@@ -1730,7 +1749,44 @@ function drawPlayer(time) {
   context.lineTo(-w * 0.15, h * 0.16);
   context.stroke();
 
+  // Interaction readiness sensor beacon on forward hull
+  const readyGlow = gameState.interaction.subReadyGlow;
+  const subFlash = gameState.interaction.subFlashTimer > 0 ? gameState.interaction.subFlashTimer / 0.3 : 0;
+  if (readyGlow > 0.02 || subFlash > 0.02) {
+    const sensorAlpha = Math.min(1, readyGlow * 0.7 + subFlash * 0.85);
+    const sensorX = w * 0.72;
+    const sensorY = -h * 0.02;
+    const sensorHalo = context.createRadialGradient(sensorX, sensorY, 0.5, sensorX, sensorY, w * (0.28 + subFlash * 0.2));
+    sensorHalo.addColorStop(0, `rgba(182, 255, 240, ${sensorAlpha})`);
+    sensorHalo.addColorStop(1, "rgba(0, 0, 0, 0)");
+    context.fillStyle = sensorHalo;
+    context.beginPath();
+    context.arc(sensorX, sensorY, w * (0.28 + subFlash * 0.2), 0, Math.PI * 2);
+    context.fill();
+
+    context.fillStyle = `rgba(226, 255, 250, ${sensorAlpha})`;
+    context.beginPath();
+    context.arc(sensorX, sensorY, Math.max(1.8, h * (0.1 + subFlash * 0.06)), 0, Math.PI * 2);
+    context.fill();
+  }
+
   context.restore();
+
+  // Brief search ping when player presses interact out of range
+  if (gameState.interaction.searchPingTimer > 0) {
+    const progress = 1 - gameState.interaction.searchPingTimer / 0.38;
+    const pingRadius = w * (1.05 + progress * 1.45);
+    const pingAlpha = (1 - progress) * 0.55;
+    context.save();
+    context.strokeStyle = `rgba(120, 232, 255, ${pingAlpha})`;
+    context.lineWidth = Math.max(1.2, viewWidth * 0.002 * (1 - progress * 0.4));
+    context.setLineDash([Math.max(4, viewWidth * 0.006), Math.max(5, viewWidth * 0.008)]);
+    context.beginPath();
+    context.arc(px, py, pingRadius, 0, Math.PI * 2);
+    context.stroke();
+    context.setLineDash([]);
+    context.restore();
+  }
 }
 
 function getSolenoidScreenMetrics(component, includeBob = true) {
@@ -1751,6 +1807,49 @@ function getPlayerScreenCenter(includeHover = false) {
     x: gameState.player.x * viewWidth,
     y: gameState.player.y * viewHeight + hoverOffset
   };
+}
+
+function spawnInteractionSparks(x, y, isEngaged) {
+  let spawned = 0;
+  for (const spark of INTERACTION_SPARKS) {
+    if (spark.active) {
+      continue;
+    }
+    const angle = (spawned / 7) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+    const speed = (0.045 + Math.random() * 0.055) * viewWidth;
+    spark.active = true;
+    spark.x = x;
+    spark.y = y;
+    spark.vx = Math.cos(angle) * speed;
+    spark.vy = Math.sin(angle) * speed;
+    spark.radius = Math.max(1.3, viewWidth * (0.002 + Math.random() * 0.0014));
+    spark.life = 0;
+    spark.maxLife = 0.28 + Math.random() * 0.18;
+    spark.activeColor = isEngaged;
+    spawned += 1;
+    if (spawned >= 7) {
+      return;
+    }
+  }
+}
+
+function findNearestSolenoidComponent() {
+  const playerCenter = getPlayerScreenCenter(false);
+  let nearest = null;
+
+  for (const component of gameState.solenoids) {
+    const metrics = getSolenoidScreenMetrics(component, false);
+    const distance = Math.hypot(playerCenter.x - metrics.x, playerCenter.y - metrics.y);
+    if (!nearest || distance < nearest.distance) {
+      nearest = {
+        component,
+        metrics,
+        distance
+      };
+    }
+  }
+
+  return nearest;
 }
 
 function findNearestInteractableSolenoid() {
@@ -1776,6 +1875,11 @@ function findNearestInteractableSolenoid() {
 function triggerSolenoidInteraction() {
   const match = findNearestInteractableSolenoid();
   if (!match) {
+    gameState.interaction.searchPingTimer = 0.38;
+    const closest = findNearestSolenoidComponent();
+    if (closest) {
+      closest.component.pingHintTimer = 0.5;
+    }
     return false;
   }
 
@@ -1783,26 +1887,59 @@ function triggerSolenoidInteraction() {
   component.active = !component.active;
   component.feedbackTimer = 0.45;
   gameState.interaction.promptFlashTimer = 0.28;
+  gameState.interaction.subFlashTimer = 0.3;
+  gameState.interaction.hasInteracted = true;
+
+  const metrics = getSolenoidScreenMetrics(component);
+  spawnInteractionSparks(metrics.x, metrics.y, component.active);
   return true;
 }
 
 function updateSolenoids(deltaSeconds) {
   const nearest = findNearestInteractableSolenoid();
+  const playerCenter = getPlayerScreenCenter(false);
+
   gameState.interaction.targetId = nearest ? nearest.component.id : null;
   gameState.interaction.targetProximity = nearest ? nearest.proximity : 0;
   gameState.interaction.promptFlashTimer = Math.max(0, gameState.interaction.promptFlashTimer - deltaSeconds);
+  gameState.interaction.subFlashTimer = Math.max(0, gameState.interaction.subFlashTimer - deltaSeconds);
+  gameState.interaction.searchPingTimer = Math.max(0, gameState.interaction.searchPingTimer - deltaSeconds);
 
   const highlightBlend = 1 - Math.exp(-12 * deltaSeconds);
   const chargeBlend = 1 - Math.exp(-8 * deltaSeconds);
+  const targetReady = nearest ? 1 : 0;
+  gameState.interaction.subReadyGlow += (targetReady - gameState.interaction.subReadyGlow) * highlightBlend;
 
   for (const component of gameState.solenoids) {
+    const metrics = getSolenoidScreenMetrics(component, false);
+    const distance = Math.hypot(playerCenter.x - metrics.x, playerCenter.y - metrics.y);
+    const approachThreshold = metrics.interactRadius * 1.65;
+    const rawApproach = Math.max(0, Math.min(1, 1 - (distance - metrics.interactRadius) / Math.max(1, approachThreshold - metrics.interactRadius)));
+
     const isTarget = component.id === gameState.interaction.targetId;
     const targetHighlight = isTarget ? 1 : 0;
     const targetCharge = component.active ? 1 : 0;
 
     component.highlight += (targetHighlight - component.highlight) * highlightBlend;
+    component.approach += (rawApproach - component.approach) * highlightBlend;
     component.chargeGlow += (targetCharge - component.chargeGlow) * chargeBlend;
     component.feedbackTimer = Math.max(0, component.feedbackTimer - deltaSeconds);
+    component.pingHintTimer = Math.max(0, component.pingHintTimer - deltaSeconds);
+  }
+
+  for (const spark of INTERACTION_SPARKS) {
+    if (!spark.active) {
+      continue;
+    }
+    spark.life += deltaSeconds;
+    if (spark.life >= spark.maxLife) {
+      spark.active = false;
+      continue;
+    }
+    spark.x += spark.vx * deltaSeconds;
+    spark.y += spark.vy * deltaSeconds;
+    spark.vx *= Math.exp(-3.5 * deltaSeconds);
+    spark.vy *= Math.exp(-3.5 * deltaSeconds);
   }
 }
 
@@ -1841,20 +1978,44 @@ function drawInteractionTether(playerPos, targetComponent, time) {
   const y2 = targetMetrics.y - uy * endOffset;
 
   const pulse = 0.45 + 0.35 * Math.sin(time * 6);
-  const flashBoost = gameState.interaction.promptFlashTimer > 0 ? 0.35 : 0;
+  const proximity = gameState.interaction.targetProximity;
+  const flashBoost = gameState.interaction.promptFlashTimer > 0 ? 0.38 : 0;
+  const lineAlpha = Math.min(0.95, 0.34 + proximity * 0.28 + pulse * 0.22 + flashBoost);
 
   context.save();
+
+  // Soft outer tether glow
   context.strokeStyle = targetComponent.active
-    ? `rgba(148, 255, 224, ${Math.min(0.95, 0.42 + pulse * 0.3 + flashBoost)})`
-    : `rgba(116, 248, 255, ${Math.min(0.95, 0.38 + pulse * 0.3 + flashBoost)})`;
+    ? `rgba(148, 255, 224, ${lineAlpha * 0.28})`
+    : `rgba(108, 248, 227, ${lineAlpha * 0.24})`;
+  context.lineWidth = Math.max(4, viewWidth * (0.0055 + flashBoost * 0.004));
+  context.lineCap = "round";
+  context.beginPath();
+  context.moveTo(x1, y1);
+  context.lineTo(x2, y2);
+  context.stroke();
+
+  // Animated conduit dashes
+  context.strokeStyle = targetComponent.active
+    ? `rgba(168, 255, 232, ${lineAlpha})`
+    : `rgba(116, 248, 255, ${lineAlpha})`;
   context.lineWidth = Math.max(1.5, viewWidth * 0.0024);
   context.setLineDash([Math.max(4, viewWidth * 0.006), Math.max(5, viewWidth * 0.008)]);
-  context.lineDashOffset = -time * 28;
+  context.lineDashOffset = -time * (28 + proximity * 24);
   context.beginPath();
   context.moveTo(x1, y1);
   context.lineTo(x2, y2);
   context.stroke();
   context.setLineDash([]);
+
+  // Endpoint lock nodes
+  const nodeRadius = Math.max(2.2, viewWidth * (0.0032 + flashBoost * 0.0018));
+  context.fillStyle = targetComponent.active ? `rgba(196, 255, 240, ${lineAlpha})` : `rgba(162, 255, 246, ${lineAlpha})`;
+  context.beginPath();
+  context.arc(x1, y1, nodeRadius * 0.85, 0, Math.PI * 2);
+  context.arc(x2, y2, nodeRadius, 0, Math.PI * 2);
+  context.fill();
+
   context.restore();
 }
 
@@ -1862,26 +2023,57 @@ function drawSolenoidComponent(component, time) {
   const { x, y, radius, interactRadius } = getSolenoidScreenMetrics(component);
   const isTarget = component.id === gameState.interaction.targetId;
   const highlight = component.highlight;
+  const approach = component.approach;
   const charge = component.chargeGlow;
+  const pingHint = component.pingHintTimer > 0 ? component.pingHintTimer / 0.5 : 0;
   const pulse = 0.72 + 0.28 * Math.sin(time * 2.4 + component.phase);
+  const playerPos = getPlayerScreenCenter(false);
 
   context.save();
 
-  // Subtle proximity field boundary when idle, brightening clearly when in range
+  // Proximity field boundary: subtle when idle, wakes up on approach, locks on in range
   context.save();
   context.translate(x, y);
   context.rotate(highlight > 0.02 ? time * 0.45 * highlight : 0);
-  const ringAlpha = 0.07 + highlight * (0.24 + 0.14 * pulse);
+  const ringAlpha = 0.07 + approach * 0.1 + highlight * (0.24 + 0.14 * pulse) + pingHint * 0.3;
   context.strokeStyle = component.active
-    ? `rgba(130, 255, 226, ${ringAlpha})`
-    : `rgba(108, 248, 227, ${ringAlpha})`;
-  context.lineWidth = Math.max(1.1, viewWidth * (0.0014 + highlight * 0.0009));
+    ? `rgba(130, 255, 226, ${Math.min(0.9, ringAlpha)})`
+    : `rgba(108, 248, 227, ${Math.min(0.9, ringAlpha)})`;
+  context.lineWidth = Math.max(1.1, viewWidth * (0.0014 + approach * 0.0004 + highlight * 0.0009 + pingHint * 0.001));
   context.setLineDash([Math.max(5, viewWidth * 0.009), Math.max(6, viewWidth * 0.011)]);
   context.beginPath();
   context.arc(0, 0, interactRadius, 0, Math.PI * 2);
   context.stroke();
   context.setLineDash([]);
   context.restore();
+
+  // Directional approach notch on range ring when approaching outside range
+  if (approach > 0.05 && highlight < 0.95) {
+    const angleToPlayer = Math.atan2(playerPos.y - y, playerPos.x - x);
+    const arcAlpha = approach * (1 - highlight * 0.65) * 0.55;
+    context.strokeStyle = `rgba(148, 255, 238, ${arcAlpha})`;
+    context.lineWidth = Math.max(2, viewWidth * 0.0028);
+    context.lineCap = "round";
+    context.beginPath();
+    context.arc(x, y, interactRadius, angleToPlayer - 0.22, angleToPlayer + 0.22);
+    context.stroke();
+  }
+
+  // Dynamic proximity signal gauge arc around coil when targeted
+  if (highlight > 0.04) {
+    const proximity = isTarget ? gameState.interaction.targetProximity : 0;
+    const gaugeRadius = radius * (1.42 - proximity * 0.14);
+    const sweep = Math.PI * 2 * (0.22 + proximity * 0.78);
+    const startAngle = -Math.PI * 0.5 + time * 0.8;
+    context.strokeStyle = component.active
+      ? `rgba(176, 255, 236, ${0.42 * highlight + 0.35 * proximity})`
+      : `rgba(108, 248, 227, ${0.38 * highlight + 0.35 * proximity})`;
+    context.lineWidth = Math.max(1.6, viewWidth * 0.0024);
+    context.lineCap = "round";
+    context.beginPath();
+    context.arc(x, y, gaugeRadius, startAngle, startAngle + sweep);
+    context.stroke();
+  }
 
   // Local activation feedback ring (short, self-contained response)
   if (component.feedbackTimer > 0) {
@@ -2004,6 +2196,35 @@ function drawSolenoidComponent(component, time) {
     }
   }
 
+  // Subtle component label tag below housing
+  const labelSize = Math.max(9, Math.round(viewWidth * 0.0115));
+  context.font = `700 ${labelSize}px "Trebuchet MS", "Segoe UI", sans-serif`;
+  context.textAlign = "center";
+  context.textBaseline = "top";
+  const labelAlpha = 0.42 + approach * 0.24 + highlight * 0.34 + charge * 0.16;
+  context.fillStyle = component.active
+    ? `rgba(182, 255, 232, ${Math.min(0.95, labelAlpha)})`
+    : `rgba(148, 228, 232, ${Math.min(0.95, labelAlpha)})`;
+  context.fillText(component.label, x, y + bodyH * 0.5 + Math.max(5, radius * 0.24));
+
+  context.restore();
+}
+
+function drawInteractionSparks() {
+  context.save();
+  for (const spark of INTERACTION_SPARKS) {
+    if (!spark.active) {
+      continue;
+    }
+    const progress = spark.life / spark.maxLife;
+    const alpha = (1 - progress) * 0.9;
+    context.fillStyle = spark.activeColor
+      ? `rgba(176, 255, 234, ${alpha})`
+      : `rgba(132, 228, 255, ${alpha})`;
+    context.beginPath();
+    context.arc(spark.x, spark.y, spark.radius * (1 - progress * 0.45), 0, Math.PI * 2);
+    context.fill();
+  }
   context.restore();
 }
 
@@ -2016,9 +2237,76 @@ function drawSolenoids(time) {
   for (const component of gameState.solenoids) {
     drawSolenoidComponent(component, time);
   }
+  drawInteractionSparks();
+}
+
+function drawInteractionStatusBanner(time) {
+  const target = gameState.solenoids.find((item) => item.id === gameState.interaction.targetId);
+  let fontSize = Math.max(10, Math.round(viewWidth * 0.0135));
+  const bannerY = Math.max(6, PLAY_BOUNDS.top * viewHeight * 0.2);
+
+  let statusText = "APPROACH A COIL · PRESS E OR SPACE";
+  let dotColor = "rgba(108, 248, 227, 0.55)";
+  let borderAlpha = 0.28;
+  let bannerAlpha = gameState.interaction.hasInteracted ? 0.62 : 0.88;
+
+  if (target) {
+    const stateLabel = target.active ? "ENGAGED" : "STANDBY";
+    statusText = `${target.label} (${stateLabel}) · PRESS E OR SPACE`;
+    dotColor = target.active ? "#a8ffeb" : "#6cf8e3";
+    borderAlpha = 0.65;
+    bannerAlpha = 0.95;
+  } else if (gameState.interaction.searchPingTimer > 0) {
+    statusText = "OUT OF RANGE · MOVE NEAR A COIL";
+    dotColor = "#88dcff";
+    borderAlpha = 0.55;
+    bannerAlpha = 0.92;
+  }
+
+  context.save();
+  context.globalAlpha = bannerAlpha;
+  context.textBaseline = "middle";
+
+  const maxPillWidth = Math.max(120, viewWidth - 16);
+  context.font = `600 ${fontSize}px "Trebuchet MS", "Segoe UI", sans-serif`;
+  let textWidth = context.measureText(statusText).width;
+  const maxTextBudget = maxPillWidth - fontSize * 3;
+  if (textWidth > maxTextBudget && textWidth > 0) {
+    fontSize = Math.max(8, Math.floor(fontSize * (maxTextBudget / textWidth)));
+    context.font = `600 ${fontSize}px "Trebuchet MS", "Segoe UI", sans-serif`;
+    textWidth = context.measureText(statusText).width;
+  }
+
+  const dotRadius = Math.max(2.4, fontSize * 0.24);
+  const padX = fontSize * 0.85;
+  const gap = fontSize * 0.55;
+  const pillW = Math.min(maxPillWidth, padX * 2 + dotRadius * 2 + gap + textWidth);
+  const pillH = Math.max(18, fontSize * 1.72);
+  const pillX = (viewWidth - pillW) * 0.5;
+
+  context.fillStyle = "rgba(3, 22, 34, 0.8)";
+  context.strokeStyle = `rgba(108, 248, 227, ${borderAlpha})`;
+  context.lineWidth = 1;
+  drawRoundedRectPath(pillX, bannerY, pillW, pillH, pillH * 0.5);
+  context.fill();
+  context.stroke();
+
+  const dotPulse = target ? 0.72 + 0.28 * Math.sin(time * 5) : 1;
+  context.fillStyle = dotColor;
+  context.beginPath();
+  context.arc(pillX + padX + dotRadius, bannerY + pillH * 0.5, dotRadius * (0.9 + 0.15 * dotPulse), 0, Math.PI * 2);
+  context.fill();
+
+  context.fillStyle = target ? "#e8fffb" : "#b8e9e6";
+  context.textAlign = "left";
+  context.fillText(statusText, pillX + padX + dotRadius * 2 + gap, bannerY + pillH * 0.52);
+
+  context.restore();
 }
 
 function drawInteractionPrompt(time) {
+  drawInteractionStatusBanner(time);
+
   const target = gameState.solenoids.find((item) => item.id === gameState.interaction.targetId);
   if (!target || target.highlight < 0.12) {
     return;
@@ -2026,7 +2314,8 @@ function drawInteractionPrompt(time) {
 
   const { x, y, radius } = getSolenoidScreenMetrics(target);
   const bob = Math.sin(time * 4.2) * Math.max(1.5, viewHeight * 0.003);
-  const flashScale = gameState.interaction.promptFlashTimer > 0 ? 1.07 : 1;
+  const flashProgress = gameState.interaction.promptFlashTimer / 0.28;
+  const flashScale = flashProgress > 0 ? 1 + flashProgress * 0.08 : 1;
   const fontSize = Math.max(11, Math.round(viewWidth * 0.0155));
   const actionLabel = target.active ? "DISENGAGE" : "ENGAGE";
   const keyText = "E / SPACE";
@@ -2046,9 +2335,9 @@ function drawInteractionPrompt(time) {
   let pillX = x - pillW * 0.5;
   pillX = Math.max(margin, Math.min(viewWidth - pillW - margin, pillX));
 
-  let pillY = y - radius * 1.45 - pillH + bob;
-  if (pillY < margin) {
-    pillY = y + radius * 1.45 - bob;
+  let pillY = y - radius * 1.55 - pillH + bob;
+  if (pillY < Math.max(margin, PLAY_BOUNDS.top * viewHeight)) {
+    pillY = y + radius * 1.75 - bob;
   }
 
   const centerX = pillX + pillW * 0.5;
@@ -2059,19 +2348,23 @@ function drawInteractionPrompt(time) {
   context.translate(-centerX, -centerY);
 
   // Prompt backdrop pill
-  context.fillStyle = "rgba(3, 24, 36, 0.92)";
-  context.strokeStyle = target.active ? "rgba(154, 255, 228, 0.9)" : "rgba(108, 248, 227, 0.85)";
+  context.fillStyle = "rgba(3, 24, 36, 0.94)";
+  context.strokeStyle = target.active ? "rgba(154, 255, 228, 0.92)" : "rgba(108, 248, 227, 0.88)";
   context.lineWidth = Math.max(1.2, viewWidth * 0.002);
   drawRoundedRectPath(pillX, pillY, pillW, pillH, pillH * 0.45);
   context.fill();
   context.stroke();
 
-  // Keycap badge
+  // Keycap badge (highlights when pressed)
   const keyX = pillX + padX;
   const keyY = pillY + pillH * 0.16;
   const keyH = pillH * 0.68;
-  context.fillStyle = target.active ? "rgba(108, 248, 227, 0.24)" : "rgba(66, 212, 224, 0.2)";
-  context.strokeStyle = "rgba(182, 255, 232, 0.78)";
+  context.fillStyle = flashProgress > 0
+    ? "rgba(162, 255, 232, 0.48)"
+    : target.active
+      ? "rgba(108, 248, 227, 0.24)"
+      : "rgba(66, 212, 224, 0.2)";
+  context.strokeStyle = "rgba(182, 255, 232, 0.82)";
   context.lineWidth = 1;
   drawRoundedRectPath(keyX, keyY, keyWidth, keyH, keyH * 0.32);
   context.fill();
@@ -2089,21 +2382,24 @@ function drawInteractionPrompt(time) {
   context.restore();
 }
 
+function normalizeControlKey(event) {
+  if (event.code === "Space" || event.key === " ") {
+    return " ";
+  }
+  return event.key.length === 1 ? event.key.toLowerCase() : event.key;
+}
+
 function handleKeyDown(event) {
   if (event.ctrlKey || event.metaKey || event.altKey) {
     return;
   }
 
-  const isSpaceKey = event.code === "Space" || event.key === " ";
-  const normalizedKey = isSpaceKey
-    ? " "
-    : event.key.length === 1
-      ? event.key.toLowerCase()
-      : event.key;
+  const normalizedKey = normalizeControlKey(event);
 
   if (INTERACTION_KEYS.has(normalizedKey)) {
     event.preventDefault();
-    if (!event.repeat) {
+    if (!event.repeat && !heldInteractionKeys.has(normalizedKey)) {
+      heldInteractionKeys.add(normalizedKey);
       triggerSolenoidInteraction();
     }
     return;
@@ -2121,7 +2417,13 @@ function handleKeyDown(event) {
 }
 
 function handleKeyUp(event) {
-  const normalizedKey = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  const normalizedKey = normalizeControlKey(event);
+
+  if (INTERACTION_KEYS.has(normalizedKey)) {
+    heldInteractionKeys.delete(normalizedKey);
+    return;
+  }
+
   const action = MOVEMENT_KEY_MAP[normalizedKey];
   if (action) {
     pressedKeys.delete(action);
@@ -2130,6 +2432,7 @@ function handleKeyUp(event) {
 
 function clearMovementKeys() {
   pressedKeys.clear();
+  heldInteractionKeys.clear();
 }
 
 function animate(timestamp) {

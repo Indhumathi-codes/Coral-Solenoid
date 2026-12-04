@@ -48,7 +48,7 @@ const gameState = {
   },
   solenoids: SOLENOID_INITIAL_COMPONENTS.map((component) => ({
     ...component,
-    active: false,
+    engaged: false,
     highlight: 0,
     approach: 0,
     chargeGlow: 0,
@@ -1900,14 +1900,14 @@ function triggerSolenoidInteraction() {
   }
 
   const { component } = match;
-  component.active = !component.active;
+  component.engaged = !component.engaged;
   component.feedbackTimer = 0.45;
   gameState.interaction.promptFlashTimer = 0.28;
   gameState.interaction.subFlashTimer = 0.3;
   gameState.interaction.hasInteracted = true;
 
   const metrics = getSolenoidScreenMetrics(component);
-  spawnInteractionSparks(metrics.x, metrics.y, component.active);
+  spawnInteractionSparks(metrics.x, metrics.y, component.engaged);
   return true;
 }
 
@@ -1916,16 +1916,16 @@ function updateTouchControlsUI(target) {
     return;
   }
 
-  const stateKey = target ? `${target.id}:${target.active}` : "none";
+  const stateKey = target ? `${target.id}:${target.engaged}` : "none";
   if (stateKey === lastTouchButtonStateKey) {
     return;
   }
   lastTouchButtonStateKey = stateKey;
 
   if (target) {
-    const actionLabel = target.active ? "DISENGAGE" : "ENGAGE";
+    const actionLabel = target.engaged ? "DISENGAGE" : "ENGAGE";
     touchActionButton.classList.add("is-available");
-    touchActionButton.classList.toggle("is-engaged", target.active);
+    touchActionButton.classList.toggle("is-engaged", target.engaged);
     touchActionStateLabel.textContent = actionLabel;
     touchActionButton.setAttribute("aria-label", `${actionLabel} ${target.label}`);
   } else {
@@ -1959,7 +1959,7 @@ function updateSolenoids(deltaSeconds) {
 
     const isTarget = component.id === gameState.interaction.targetId;
     const targetHighlight = isTarget ? 1 : 0;
-    const targetCharge = component.active ? 1 : 0;
+    const targetCharge = component.engaged ? 1 : 0;
 
     component.highlight += (targetHighlight - component.highlight) * highlightBlend;
     component.approach += (rawApproach - component.approach) * highlightBlend;
@@ -2026,7 +2026,7 @@ function drawInteractionTether(playerPos, targetComponent, time) {
   context.save();
 
   // Soft outer tether glow
-  context.strokeStyle = targetComponent.active
+  context.strokeStyle = targetComponent.engaged
     ? `rgba(148, 255, 224, ${lineAlpha * 0.28})`
     : `rgba(108, 248, 227, ${lineAlpha * 0.24})`;
   context.lineWidth = Math.max(4, viewWidth * (0.0055 + flashBoost * 0.004));
@@ -2037,7 +2037,7 @@ function drawInteractionTether(playerPos, targetComponent, time) {
   context.stroke();
 
   // Animated conduit dashes
-  context.strokeStyle = targetComponent.active
+  context.strokeStyle = targetComponent.engaged
     ? `rgba(168, 255, 232, ${lineAlpha})`
     : `rgba(116, 248, 255, ${lineAlpha})`;
   context.lineWidth = Math.max(1.5, viewWidth * 0.0024);
@@ -2051,7 +2051,7 @@ function drawInteractionTether(playerPos, targetComponent, time) {
 
   // Endpoint lock nodes
   const nodeRadius = Math.max(2.2, viewWidth * (0.0032 + flashBoost * 0.0018));
-  context.fillStyle = targetComponent.active ? `rgba(196, 255, 240, ${lineAlpha})` : `rgba(162, 255, 246, ${lineAlpha})`;
+  context.fillStyle = targetComponent.engaged ? `rgba(196, 255, 240, ${lineAlpha})` : `rgba(162, 255, 246, ${lineAlpha})`;
   context.beginPath();
   context.arc(x1, y1, nodeRadius * 0.85, 0, Math.PI * 2);
   context.arc(x2, y2, nodeRadius, 0, Math.PI * 2);
@@ -2063,6 +2063,7 @@ function drawInteractionTether(playerPos, targetComponent, time) {
 function drawSolenoidComponent(component, time) {
   const { x, y, radius, interactRadius } = getSolenoidScreenMetrics(component);
   const isTarget = component.id === gameState.interaction.targetId;
+  const isEngaged = component.engaged;
   const highlight = component.highlight;
   const approach = component.approach;
   const charge = component.chargeGlow;
@@ -2076,10 +2077,10 @@ function drawSolenoidComponent(component, time) {
   context.save();
   context.translate(x, y);
   context.rotate(highlight > 0.02 ? time * 0.45 * highlight : 0);
-  const ringAlpha = 0.07 + approach * 0.1 + highlight * (0.24 + 0.14 * pulse) + pingHint * 0.3;
-  context.strokeStyle = component.active
+  const ringAlpha = (isEngaged ? 0.14 : 0.07) + approach * 0.1 + highlight * (0.24 + 0.14 * pulse) + pingHint * 0.3;
+  context.strokeStyle = isEngaged
     ? `rgba(130, 255, 226, ${Math.min(0.9, ringAlpha)})`
-    : `rgba(108, 248, 227, ${Math.min(0.9, ringAlpha)})`;
+    : `rgba(108, 224, 218, ${Math.min(0.9, ringAlpha)})`;
   context.lineWidth = Math.max(1.1, viewWidth * (0.0014 + approach * 0.0004 + highlight * 0.0009 + pingHint * 0.001));
   context.setLineDash([Math.max(5, viewWidth * 0.009), Math.max(6, viewWidth * 0.011)]);
   context.beginPath();
@@ -2106,7 +2107,7 @@ function drawSolenoidComponent(component, time) {
     const gaugeRadius = radius * (1.42 - proximity * 0.14);
     const sweep = Math.PI * 2 * (0.22 + proximity * 0.78);
     const startAngle = -Math.PI * 0.5 + time * 0.8;
-    context.strokeStyle = component.active
+    context.strokeStyle = isEngaged
       ? `rgba(176, 255, 236, ${0.42 * highlight + 0.35 * proximity})`
       : `rgba(108, 248, 227, ${0.38 * highlight + 0.35 * proximity})`;
     context.lineWidth = Math.max(1.6, viewWidth * 0.0024);
@@ -2116,46 +2117,63 @@ function drawSolenoidComponent(component, time) {
     context.stroke();
   }
 
-  // Local activation feedback ring (short, self-contained response)
+  // Local state-transition ring: expands when engaged, contracts when disengaged
   if (component.feedbackTimer > 0) {
     const progress = 1 - component.feedbackTimer / 0.45;
-    const ringRadius = radius * (1.15 + progress * 1.55);
+    const ringRadius = isEngaged
+      ? radius * (1.12 + progress * 1.48)
+      : radius * (2.2 - progress * 1.1);
     const ringAlpha = (1 - progress) * 0.85;
-    context.strokeStyle = component.active
+    context.strokeStyle = isEngaged
       ? `rgba(162, 255, 232, ${ringAlpha})`
-      : `rgba(124, 224, 255, ${ringAlpha})`;
+      : `rgba(242, 174, 128, ${ringAlpha})`;
     context.lineWidth = Math.max(1.6, viewWidth * 0.0032 * (1 - progress * 0.5));
     context.beginPath();
     context.arc(x, y, ringRadius, 0, Math.PI * 2);
     context.stroke();
   }
 
-  // Ambient bioluminescent coil halo
-  const auraRadius = radius * (1.75 + charge * 0.55 + highlight * 0.35);
+  // Ambient bioluminescent coil halo (bright aqua when engaged, faint cool slate when disengaged)
+  const auraRadius = radius * (1.5 + charge * 0.9 + highlight * 0.35);
   const aura = context.createRadialGradient(x, y, radius * 0.2, x, y, auraRadius);
-  const auraAlpha = (0.14 + charge * 0.24 + highlight * 0.14) * pulse;
-  aura.addColorStop(0, component.active ? `rgba(128, 255, 226, ${auraAlpha})` : `rgba(82, 220, 240, ${auraAlpha})`);
+  const auraAlpha = (0.08 + charge * 0.3 + highlight * 0.14) * pulse;
+  aura.addColorStop(0, isEngaged ? `rgba(128, 255, 226, ${auraAlpha})` : `rgba(82, 184, 206, ${auraAlpha})`);
   aura.addColorStop(1, "rgba(0, 0, 0, 0)");
   context.fillStyle = aura;
   context.beginPath();
   context.arc(x, y, auraRadius, 0, Math.PI * 2);
   context.fill();
 
+  // Engaged state orbiting flux arcs around the housing
+  if (charge > 0.04) {
+    const orbitRadius = radius * 1.18;
+    const orbitAngle = time * 1.9 + component.phase;
+    context.strokeStyle = `rgba(156, 255, 232, ${charge * (0.45 + 0.25 * pulse)})`;
+    context.lineWidth = Math.max(1.4, viewWidth * 0.0022);
+    context.lineCap = "round";
+    for (let arcIndex = 0; arcIndex < 2; arcIndex += 1) {
+      const start = orbitAngle + arcIndex * Math.PI;
+      context.beginPath();
+      context.arc(x, y, orbitRadius, start, start + Math.PI * 0.42);
+      context.stroke();
+    }
+  }
+
   // Underwater housing frame & end-caps
   const bodyW = radius * 1.48;
   const bodyH = radius * 1.12;
   const housingGrad = context.createLinearGradient(x - bodyW * 0.5, y - bodyH * 0.5, x + bodyW * 0.5, y + bodyH * 0.5);
-  housingGrad.addColorStop(0, "#0b3a4a");
-  housingGrad.addColorStop(0.5, "#11596b");
-  housingGrad.addColorStop(1, "#082d3b");
+  housingGrad.addColorStop(0, isEngaged ? "#0d4a5c" : "#082b38");
+  housingGrad.addColorStop(0.5, isEngaged ? "#177586" : "#0e4352");
+  housingGrad.addColorStop(1, isEngaged ? "#093948" : "#06212c");
 
   context.fillStyle = housingGrad;
   context.strokeStyle = isTarget
     ? "#b6ffe8"
-    : component.active
-      ? "#6cf8e3"
-      : "rgba(108, 248, 227, 0.52)";
-  context.lineWidth = Math.max(1.4, viewWidth * (isTarget ? 0.0028 : 0.002));
+    : isEngaged
+      ? "#7affea"
+      : "rgba(116, 204, 214, 0.46)";
+  context.lineWidth = Math.max(1.4, viewWidth * (isTarget ? 0.0028 : isEngaged ? 0.0023 : 0.0018));
   drawRoundedRectPath(x - bodyW * 0.5, y - bodyH * 0.5, bodyW, bodyH, radius * 0.26);
   context.fill();
   context.stroke();
@@ -2163,9 +2181,9 @@ function drawSolenoidComponent(component, time) {
   // Central magnetic core shaft
   const coreH = bodyH * 0.38;
   const coreGrad = context.createLinearGradient(x - bodyW * 0.42, y, x + bodyW * 0.42, y);
-  coreGrad.addColorStop(0, "#124c5c");
-  coreGrad.addColorStop(0.5, component.active ? "#9effef" : "#42c8d4");
-  coreGrad.addColorStop(1, "#124c5c");
+  coreGrad.addColorStop(0, isEngaged ? "#166270" : "#0c3542");
+  coreGrad.addColorStop(0.5, isEngaged ? "#c4fff3" : "#2e7382");
+  coreGrad.addColorStop(1, isEngaged ? "#166270" : "#0c3542");
   context.fillStyle = coreGrad;
   drawRoundedRectPath(x - bodyW * 0.42, y - coreH * 0.5, bodyW * 0.84, coreH, coreH * 0.4);
   context.fill();
@@ -2180,20 +2198,21 @@ function drawSolenoidComponent(component, time) {
   context.lineCap = "round";
   for (let i = 0; i < turns; i += 1) {
     const turnX = startX + (i / (turns - 1)) * coilSpan;
-    const wireGlow = 0.48 + charge * 0.45 + highlight * 0.15;
+    const shimmer = 0.78 + 0.22 * Math.sin(time * 5.2 - i * 0.9 + component.phase);
+    const wireGlow = (0.55 + charge * 0.42 + highlight * 0.12) * shimmer;
 
-    context.strokeStyle = component.active
-      ? `rgba(170, 255, 236, ${Math.min(1, wireGlow)})`
-      : `rgba(242, 168, 114, ${0.72 + highlight * 0.24})`;
+    context.strokeStyle = isEngaged
+      ? `rgba(164, 255, 234, ${Math.min(1, wireGlow)})`
+      : `rgba(208, 138, 92, ${0.68 + highlight * 0.22})`;
     context.lineWidth = Math.max(2, radius * 0.17);
     context.beginPath();
     context.moveTo(turnX - radius * 0.06, coilTop);
     context.lineTo(turnX + radius * 0.06, coilBottom);
     context.stroke();
 
-    context.strokeStyle = component.active
-      ? `rgba(232, 255, 250, ${0.4 + charge * 0.5})`
-      : `rgba(255, 224, 178, ${0.32 + highlight * 0.28})`;
+    context.strokeStyle = isEngaged
+      ? `rgba(236, 255, 251, ${0.45 + charge * 0.45 * shimmer})`
+      : `rgba(246, 200, 158, ${0.26 + highlight * 0.24})`;
     context.lineWidth = Math.max(1, radius * 0.065);
     context.beginPath();
     context.moveTo(turnX - radius * 0.03, coilTop + bodyH * 0.1);
@@ -2201,10 +2220,19 @@ function drawSolenoidComponent(component, time) {
     context.stroke();
   }
 
-  // Status indicator node at top of housing
+  // Status indicator beacon at top of housing
   const ledY = y - bodyH * 0.5;
   const ledRadius = Math.max(2.6, radius * 0.15);
-  context.fillStyle = component.active ? "#a8ffeb" : isTarget ? "#6cf8e3" : "#3a8999";
+  if (isEngaged) {
+    const ledGlow = context.createRadialGradient(x, ledY, 0.5, x, ledY, ledRadius * 3.2);
+    ledGlow.addColorStop(0, `rgba(168, 255, 235, ${0.75 * pulse})`);
+    ledGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+    context.fillStyle = ledGlow;
+    context.beginPath();
+    context.arc(x, ledY, ledRadius * 3.2, 0, Math.PI * 2);
+    context.fill();
+  }
+  context.fillStyle = isEngaged ? "#b6ffe8" : isTarget ? "#e8b48a" : "#8c6958";
   context.beginPath();
   context.arc(x, ledY, ledRadius, 0, Math.PI * 2);
   context.fill();
@@ -2214,7 +2242,7 @@ function drawSolenoidComponent(component, time) {
     const bracketRadius = radius * (1.16 - highlight * 0.12);
     const bracketLen = radius * 0.34;
     const alpha = Math.min(1, highlight * (0.78 + 0.22 * pulse));
-    context.strokeStyle = component.active
+    context.strokeStyle = isEngaged
       ? `rgba(182, 255, 232, ${alpha})`
       : `rgba(116, 252, 234, ${alpha})`;
     context.lineWidth = Math.max(1.6, viewWidth * 0.0026);
@@ -2237,16 +2265,39 @@ function drawSolenoidComponent(component, time) {
     }
   }
 
-  // Subtle component label tag below housing
-  const labelSize = Math.max(9, Math.round(viewWidth * 0.0115));
+  // Per-coil label and independent engaged/disengaged status badge below housing
+  const labelSize = Math.max(9, Math.round(viewWidth * 0.0112));
+  const stateLabel = isEngaged ? "ENGAGED" : "DISENGAGED";
+  const tagText = `${component.label} · ${stateLabel}`;
   context.font = `700 ${labelSize}px "Trebuchet MS", "Segoe UI", sans-serif`;
-  context.textAlign = "center";
-  context.textBaseline = "top";
-  const labelAlpha = 0.42 + approach * 0.24 + highlight * 0.34 + charge * 0.16;
-  context.fillStyle = component.active
-    ? `rgba(182, 255, 232, ${Math.min(0.95, labelAlpha)})`
-    : `rgba(148, 228, 232, ${Math.min(0.95, labelAlpha)})`;
-  context.fillText(component.label, x, y + bodyH * 0.5 + Math.max(5, radius * 0.24));
+  context.textBaseline = "middle";
+
+  const tagDotR = Math.max(2, labelSize * 0.22);
+  const tagPadX = labelSize * 0.55;
+  const tagGap = labelSize * 0.42;
+  const tagTextW = context.measureText(tagText).width;
+  const tagW = tagPadX * 2 + tagDotR * 2 + tagGap + tagTextW;
+  const tagH = Math.max(15, labelSize * 1.55);
+  const tagX = x - tagW * 0.5;
+  const tagY = y + bodyH * 0.5 + Math.max(6, radius * 0.25);
+
+  context.fillStyle = isEngaged ? "rgba(6, 38, 48, 0.86)" : "rgba(4, 22, 32, 0.78)";
+  context.strokeStyle = isEngaged
+    ? `rgba(128, 255, 226, ${0.58 + highlight * 0.34})`
+    : `rgba(148, 198, 206, ${0.26 + approach * 0.18 + highlight * 0.36})`;
+  context.lineWidth = 1;
+  drawRoundedRectPath(tagX, tagY, tagW, tagH, tagH * 0.45);
+  context.fill();
+  context.stroke();
+
+  context.fillStyle = isEngaged ? "#a8ffeb" : "#d89472";
+  context.beginPath();
+  context.arc(tagX + tagPadX + tagDotR, tagY + tagH * 0.5, tagDotR, 0, Math.PI * 2);
+  context.fill();
+
+  context.fillStyle = isEngaged ? "#d8fff6" : "#a8cfd4";
+  context.textAlign = "left";
+  context.fillText(tagText, tagX + tagPadX + tagDotR * 2 + tagGap, tagY + tagH * 0.53);
 
   context.restore();
 }
@@ -2293,9 +2344,9 @@ function drawInteractionStatusBanner(time) {
   let bannerAlpha = gameState.interaction.hasInteracted ? 0.62 : 0.88;
 
   if (target) {
-    const stateLabel = target.active ? "ENGAGED" : "STANDBY";
+    const stateLabel = target.engaged ? "ENGAGED" : "DISENGAGED";
     statusText = `${target.label} (${stateLabel}) · ${interactHint}`;
-    dotColor = target.active ? "#a8ffeb" : "#6cf8e3";
+    dotColor = target.engaged ? "#a8ffeb" : "#d89472";
     borderAlpha = 0.65;
     bannerAlpha = 0.95;
   } else if (gameState.interaction.searchPingTimer > 0) {
@@ -2359,7 +2410,7 @@ function drawInteractionPrompt(time) {
   const flashProgress = gameState.interaction.promptFlashTimer / 0.28;
   const flashScale = flashProgress > 0 ? 1 + flashProgress * 0.08 : 1;
   const fontSize = Math.max(11, Math.round(viewWidth * 0.0155));
-  const actionLabel = target.active ? "DISENGAGE" : "ENGAGE";
+  const actionLabel = target.engaged ? "DISENGAGE" : "ENGAGE";
   const keyText = activeInputMode === "touch" ? "ACTION" : "E / SPACE";
 
   context.save();
@@ -2379,7 +2430,7 @@ function drawInteractionPrompt(time) {
 
   let pillY = y - radius * 1.55 - pillH + bob;
   if (pillY < Math.max(margin, PLAY_BOUNDS.top * viewHeight)) {
-    pillY = y + radius * 1.75 - bob;
+    pillY = y + radius * 2.15 - bob;
   }
 
   const centerX = pillX + pillW * 0.5;
@@ -2391,7 +2442,7 @@ function drawInteractionPrompt(time) {
 
   // Prompt backdrop pill
   context.fillStyle = "rgba(3, 24, 36, 0.94)";
-  context.strokeStyle = target.active ? "rgba(154, 255, 228, 0.92)" : "rgba(108, 248, 227, 0.88)";
+  context.strokeStyle = target.engaged ? "rgba(154, 255, 228, 0.92)" : "rgba(108, 248, 227, 0.88)";
   context.lineWidth = Math.max(1.2, viewWidth * 0.002);
   drawRoundedRectPath(pillX, pillY, pillW, pillH, pillH * 0.45);
   context.fill();
@@ -2403,7 +2454,7 @@ function drawInteractionPrompt(time) {
   const keyH = pillH * 0.68;
   context.fillStyle = flashProgress > 0
     ? "rgba(162, 255, 232, 0.48)"
-    : target.active
+    : target.engaged
       ? "rgba(108, 248, 227, 0.24)"
       : "rgba(66, 212, 224, 0.2)";
   context.strokeStyle = "rgba(182, 255, 232, 0.82)";
@@ -2417,7 +2468,7 @@ function drawInteractionPrompt(time) {
   context.fillText(keyText, keyX + keyWidth * 0.5, pillY + pillH * 0.52);
 
   // Component + action label
-  context.fillStyle = target.active ? "#b6ffe8" : "#6cf8e3";
+  context.fillStyle = target.engaged ? "#b6ffe8" : "#6cf8e3";
   context.textAlign = "left";
   context.fillText(`${target.label} · ${actionLabel}`, keyX + keyWidth + gap, pillY + pillH * 0.52);
 

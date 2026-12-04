@@ -96,23 +96,29 @@ const LEVEL_CONFIGS = {
     warningSeconds: 3,
     hasBarriers: false,
     isAbyssal: false,
+    hasRhythmSequence: false,
     baseBonus: 250
   },
   2: {
     number: 2,
     badge: "LEVEL 2 · ABYSSAL FINALE",
-    title: "Abyssal Pin-Lock: Coils A, C & D (Keep B Off)",
-    timeLimitSeconds: 45,
+    title: "Abyssal Pin-Lock: Lock Coils A, C & D · Sync 2 Pulses",
+    timeLimitSeconds: 55,
     requiredCoilIds: ["coil-alpha", "coil-gamma", "coil-delta"],
     currentStrength: 0.09,
     currentCycleSeconds: 9,
     warningSeconds: 3,
     hasBarriers: true,
     isAbyssal: true,
+    hasRhythmSequence: true,
+    rhythmCycleSeconds: 2.2,
+    rhythmWindowStart: 0.62,
+    rhythmWindowEnd: 0.94,
+    rhythmRequiredHits: 2,
     minDepthMeters: 2600,
     maxDepthMeters: 4200,
     criticalDepthY: 0.54,
-    baseBonus: 400
+    baseBonus: 500
   }
 };
 
@@ -188,6 +194,15 @@ const gameState = {
     moveDistance: 0,
     hasMoved: false,
     completed: false
+  },
+  rhythm: {
+    phase: 0,
+    inWindow: false,
+    hitsCompleted: 0,
+    requiredHits: 2,
+    missFlashTimer: 0,
+    hitFlashTimer: 0,
+    wasInWindowLastFrame: false
   }
 };
 
@@ -246,6 +261,10 @@ const tutorialInstruction = document.getElementById("tutorial-instruction");
 const pinlockCountElement = document.getElementById("pinlock-count");
 const pinlockChips = Array.from(document.querySelectorAll(".pinlock-chip[data-coil-id]"));
 const tutorialStepPills = Array.from(document.querySelectorAll(".tutorial-step-pill[data-step]"));
+const rhythmPanel = document.getElementById("rhythm-panel");
+const rhythmSyncLabel = document.getElementById("rhythm-sync-label");
+const rhythmCursor = document.getElementById("rhythm-cursor");
+const rhythmStatusBadge = document.getElementById("rhythm-status-badge");
 const resultOverlay = document.getElementById("result-overlay");
 const resultKicker = document.getElementById("result-kicker");
 const resultTitle = document.getElementById("result-title");
@@ -260,6 +279,76 @@ let damageFlashTimeoutId = 0;
 let lastRenderedTimerText = "";
 let lastCurrentHudKey = "";
 let lastDepthHudKey = "";
+let lastRhythmUiKey = "";
+let audioContext = null;
+
+function ensureAudioContext() {
+  if (audioContext) {
+    if (audioContext.state === "suspended") {
+      audioContext.resume().catch(() => {});
+    }
+    return audioContext;
+  }
+  const AudioCtor = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtor) {
+    return null;
+  }
+  try {
+    audioContext = new AudioCtor();
+  } catch {
+    audioContext = null;
+  }
+  return audioContext;
+}
+
+function playTone(freqStart, freqEnd, durationSec, type = "sine", peakGain = 0.08, delaySec = 0) {
+  const ctx = ensureAudioContext();
+  if (!ctx) {
+    return;
+  }
+  try {
+    const now = ctx.currentTime + delaySec;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freqStart, now);
+    if (freqEnd !== freqStart) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + durationSec);
+    }
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peakGain, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + durationSec + 0.02);
+  } catch {
+    // Ignore audio errors if blocked or unsupported
+  }
+}
+
+function playSoundEffect(effectType) {
+  if (effectType === "engage") {
+    playTone(520, 780, 0.14, "sine", 0.075);
+  } else if (effectType === "disengage") {
+    playTone(480, 310, 0.14, "triangle", 0.065);
+  } else if (effectType === "beat_open") {
+    playTone(680, 680, 0.055, "sine", 0.045);
+  } else if (effectType === "rhythm_hit") {
+    playTone(587, 880, 0.2, "sine", 0.09);
+    playTone(880, 1174, 0.22, "triangle", 0.06, 0.07);
+  } else if (effectType === "pulse_ok") {
+    playTone(523, 784, 0.24, "sine", 0.09);
+  } else if (effectType === "unlock") {
+    playTone(523, 523, 0.18, "sine", 0.085, 0);
+    playTone(659, 659, 0.18, "sine", 0.085, 0.09);
+    playTone(784, 784, 0.2, "sine", 0.085, 0.18);
+    playTone(1046, 1046, 0.42, "triangle", 0.095, 0.28);
+  } else if (effectType === "error") {
+    playTone(210, 130, 0.24, "sawtooth", 0.065);
+    playTone(155, 110, 0.22, "triangle", 0.06, 0.04);
+  }
+}
 
 let activeInputMode = window.matchMedia && window.matchMedia("(hover: none), (pointer: coarse)").matches
   ? "touch"
@@ -2231,6 +2320,7 @@ function triggerSolenoidInteraction() {
 
   const metrics = getSolenoidScreenMetrics(component);
   spawnInteractionSparks(metrics.x, metrics.y, component.engaged);
+  playSoundEffect(component.engaged ? "engage" : "disengage");
   return true;
 }
 
@@ -2414,11 +2504,13 @@ function showResultScreen(outcome, message) {
 
   if (resultKicker) {
     resultKicker.textContent = isSuccess
-      ? `LEVEL ${gameState.currentLevel} · PIN-LOCK UNLOCKED`
+      ? (gameState.currentLevel === 2 ? "LEVEL 2 · ABYSSAL ARRAY STABILIZED" : `LEVEL ${gameState.currentLevel} · PIN-LOCK UNLOCKED`)
       : `LEVEL ${gameState.currentLevel} · CIRCUIT DISRUPTED`;
   }
   if (resultTitle) {
-    resultTitle.textContent = isSuccess ? "SUCCESS" : "MISSION FAILED";
+    resultTitle.textContent = isSuccess
+      ? (gameState.currentLevel === 2 ? "LEVEL COMPLETE" : "SUCCESS")
+      : "MISSION FAILED";
   }
   if (resultMessage) {
     resultMessage.textContent = message;
@@ -2450,11 +2542,82 @@ function applyLifePenalty(reason, failureMessage = "Out of lives! Incorrect puls
   gameState.interaction.errorFlashTimer = 0.85;
   gameState.interaction.errorBannerText = reason;
   gameState.interaction.searchPingTimer = 0.38;
+  playSoundEffect("error");
   syncHud();
   triggerDamageVisuals();
 
   if (gameState.lives <= 0) {
     showResultScreen("failed", failureMessage);
+  }
+}
+
+function updateRhythmSequence(deltaSeconds) {
+  const levelConfig = getCurrentLevelConfig();
+  if (!levelConfig.hasRhythmSequence) {
+    if (rhythmPanel && !rhythmPanel.hidden) {
+      rhythmPanel.hidden = true;
+      lastRhythmUiKey = "";
+    }
+    return;
+  }
+
+  const rhythm = gameState.rhythm;
+  rhythm.requiredHits = levelConfig.rhythmRequiredHits || 2;
+  rhythm.missFlashTimer = Math.max(0, rhythm.missFlashTimer - deltaSeconds);
+  rhythm.hitFlashTimer = Math.max(0, rhythm.hitFlashTimer - deltaSeconds);
+
+  if (gameState.phase === "playing") {
+    rhythm.phase = (rhythm.phase + deltaSeconds / levelConfig.rhythmCycleSeconds) % 1;
+    rhythm.inWindow = rhythm.phase >= levelConfig.rhythmWindowStart && rhythm.phase <= levelConfig.rhythmWindowEnd;
+
+    if (!rhythm.wasInWindowLastFrame && rhythm.inWindow && isTargetCombinationMatched()) {
+      playSoundEffect("beat_open");
+    }
+    rhythm.wasInWindowLastFrame = rhythm.inWindow;
+  } else {
+    rhythm.inWindow = false;
+    rhythm.wasInWindowLastFrame = false;
+  }
+
+  if (!rhythmPanel) {
+    return;
+  }
+
+  if (rhythmPanel.hidden) {
+    rhythmPanel.hidden = false;
+  }
+  if (rhythmCursor) {
+    rhythmCursor.style.left = `${(rhythm.phase * 100).toFixed(1)}%`;
+  }
+
+  const comboReady = isTargetCombinationMatched();
+  const isTouch = activeInputMode === "touch";
+  const inWindowNow = comboReady && rhythm.inWindow;
+  const isMiss = rhythm.missFlashTimer > 0;
+  const isHit = rhythm.hitFlashTimer > 0;
+  const uiKey = `${rhythm.hitsCompleted}:${rhythm.requiredHits}:${inWindowNow}:${isMiss}:${isHit}:${comboReady}:${isTouch}`;
+
+  if (uiKey !== lastRhythmUiKey) {
+    lastRhythmUiKey = uiKey;
+    rhythmPanel.classList.toggle("is-in-window", inWindowNow || isHit);
+    rhythmPanel.classList.toggle("is-miss", isMiss);
+
+    if (rhythmSyncLabel) {
+      rhythmSyncLabel.textContent = `RHYTHM SYNC ${rhythm.hitsCompleted}/${rhythm.requiredHits}`;
+    }
+    if (rhythmStatusBadge) {
+      if (isMiss) {
+        rhythmStatusBadge.textContent = "OFF-BEAT!";
+      } else if (isHit) {
+        rhythmStatusBadge.textContent = "SYNCED!";
+      } else if (!comboReady) {
+        rhythmStatusBadge.textContent = "LOCK A,C,D";
+      } else if (inWindowNow) {
+        rhythmStatusBadge.textContent = isTouch ? "TAP PULSE!" : "PRESS P!";
+      } else {
+        rhythmStatusBadge.textContent = "WAIT";
+      }
+    }
   }
 }
 
@@ -2505,26 +2668,59 @@ function triggerElectricalPulse() {
   gameState.interaction.subFlashTimer = 0.32;
   gameState.interaction.hasInteracted = true;
 
-  if (isTargetCombinationMatched()) {
+  if (!isTargetCombinationMatched()) {
+    const requiredLabels = levelConfig.requiredCoilIds
+      .map((id) => gameState.solenoids.find((coil) => coil.id === id)?.label.replace("COIL ", ""))
+      .filter(Boolean)
+      .join(", ");
+    applyLifePenalty(`WRONG COIL COMBO (NEED ${requiredLabels}) · -1 LIFE`);
+    return false;
+  }
+
+  if (levelConfig.hasRhythmSequence) {
+    if (!gameState.rhythm.inWindow) {
+      gameState.rhythm.missFlashTimer = 0.75;
+      applyLifePenalty("OFF-BEAT PULSE · MATCH GREEN SYNC WINDOW (-1 LIFE)");
+      return false;
+    }
+
+    gameState.rhythm.hitsCompleted += 1;
+    gameState.rhythm.hitFlashTimer = 0.65;
+
+    if (gameState.rhythm.hitsCompleted < gameState.rhythm.requiredHits) {
+      gameState.score += 120;
+      gameState.interaction.pulseBannerTag = `SYNC ${gameState.rhythm.hitsCompleted}/${gameState.rhythm.requiredHits} LOCKED`;
+      playSoundEffect("rhythm_hit");
+      syncHud();
+      updateTutorialState();
+      return true;
+    }
+
     const timeBonus = Math.ceil(gameState.timeRemaining) * 10;
     const lifeBonus = gameState.lives * 50;
-    const earned = levelConfig.baseBonus + timeBonus + lifeBonus;
-    gameState.score += earned;
+    gameState.score += levelConfig.baseBonus + timeBonus + lifeBonus;
     gameState.tutorial.hasMoved = true;
     gameState.tutorial.completed = true;
     gameState.tutorial.step = 4;
     gameState.phase = "transition_success";
-    gameState.successTransitionTimer = surgeDuration + 0.26;
+    gameState.successTransitionTimer = Math.max(1.35, surgeDuration + 0.65);
+    playSoundEffect("unlock");
     syncHud();
     return true;
   }
 
-  const requiredLabels = levelConfig.requiredCoilIds
-    .map((id) => gameState.solenoids.find((coil) => coil.id === id)?.label.replace("COIL ", ""))
-    .filter(Boolean)
-    .join(", ");
-  applyLifePenalty(`WRONG COIL COMBO (NEED ${requiredLabels}) · -1 LIFE`);
-  return false;
+  const timeBonus = Math.ceil(gameState.timeRemaining) * 10;
+  const lifeBonus = gameState.lives * 50;
+  const earned = levelConfig.baseBonus + timeBonus + lifeBonus;
+  gameState.score += earned;
+  gameState.tutorial.hasMoved = true;
+  gameState.tutorial.completed = true;
+  gameState.tutorial.step = 4;
+  gameState.phase = "transition_success";
+  gameState.successTransitionTimer = surgeDuration + 0.26;
+  playSoundEffect("unlock");
+  syncHud();
+  return true;
 }
 
 function updateTutorialState() {
@@ -2548,7 +2744,7 @@ function updateTutorialState() {
   }
 
   const engagedIdsKey = gameState.solenoids.map((coil) => (coil.engaged ? "1" : "0")).join("");
-  const uiKey = `${gameState.currentLevel}:${gameState.tutorial.step}:${engagedIdsKey}:${activeInputMode}:${gameState.tutorial.completed}`;
+  const uiKey = `${gameState.currentLevel}:${gameState.tutorial.step}:${engagedIdsKey}:${activeInputMode}:${gameState.tutorial.completed}:${gameState.rhythm.hitsCompleted}`;
   if (uiKey === lastTutorialUiKey) {
     return;
   }
@@ -2599,10 +2795,10 @@ function updateTutorialState() {
           : "Avoid calcifying tide barriers! Engage Coils A, C & D (keep B off) using WASD/Arrows and E/Space.";
       } else if (step === 3) {
         tutorialInstruction.textContent = isTouch
-          ? "Target combination A, C, D locked! Tap PULSE (or ACTION away from coils) to unlock Level 2."
-          : "Target combination A, C, D locked! Press P on your keyboard to surge the network and unlock!";
+          ? `Step 3 (${gameState.rhythm.hitsCompleted}/${gameState.rhythm.requiredHits} synced): Tap PULSE inside the green rhythm window!`
+          : `Step 3 (${gameState.rhythm.hitsCompleted}/${gameState.rhythm.requiredHits} synced): Press P inside the green rhythm sync window!`;
       } else {
-        tutorialInstruction.textContent = "Level 2 pin-lock stabilized against the reversing tides!";
+        tutorialInstruction.textContent = "Level 2 Complete! Abyssal solenoid network synchronized!";
       }
       return;
     }
@@ -2707,8 +2903,18 @@ function loadLevel(levelNumber, options = {}) {
   gameState.tutorial.moveDistance = 0;
   gameState.tutorial.hasMoved = config.number > 1;
   gameState.tutorial.completed = false;
+
+  gameState.rhythm.phase = 0;
+  gameState.rhythm.inWindow = false;
+  gameState.rhythm.hitsCompleted = 0;
+  gameState.rhythm.requiredHits = config.rhythmRequiredHits || 2;
+  gameState.rhythm.missFlashTimer = 0;
+  gameState.rhythm.hitFlashTimer = 0;
+  gameState.rhythm.wasInWindowLastFrame = false;
+
   lastTutorialUiKey = "";
   lastTouchButtonStateKey = "";
+  lastRhythmUiKey = "";
 
   if (resultOverlay) {
     resultOverlay.hidden = true;
@@ -2716,6 +2922,7 @@ function loadLevel(levelNumber, options = {}) {
   }
 
   syncHud();
+  updateRhythmSequence(0);
   updateTouchControlsUI(null, 0);
   updateTutorialState();
   if (document.activeElement instanceof HTMLElement) {
@@ -4526,6 +4733,130 @@ function drawPressureEffectsOverlay(time) {
   context.restore();
 }
 
+function drawRhythmPulseRing(time) {
+  const levelConfig = getCurrentLevelConfig();
+  if (!levelConfig.hasRhythmSequence || gameState.phase !== "playing" || !isTargetCombinationMatched()) {
+    return;
+  }
+
+  const rhythm = gameState.rhythm;
+  const center = getPlayerScreenCenter(true);
+  const baseR = gameState.player.halfWidth * viewWidth * 1.38;
+  const shrinkR = baseR * (2.05 - rhythm.phase * 1.08);
+  const inWin = rhythm.inWindow;
+  const isMiss = rhythm.missFlashTimer > 0;
+  const isHit = rhythm.hitFlashTimer > 0;
+
+  context.save();
+
+  // Target beat ring around submarine
+  context.strokeStyle = isMiss
+    ? "rgba(255, 118, 146, 0.9)"
+    : inWin || isHit
+      ? `rgba(154, 255, 228, ${0.72 + 0.28 * Math.sin(time * 16)})`
+      : "rgba(116, 206, 224, 0.36)";
+  context.lineWidth = Math.max(1.8, viewWidth * (inWin ? 0.0032 : 0.0018));
+  context.beginPath();
+  context.arc(center.x, center.y, baseR, 0, Math.PI * 2);
+  context.stroke();
+
+  // Converging timing ring shrinking toward the target ring
+  context.strokeStyle = inWin
+    ? "rgba(222, 255, 246, 0.95)"
+    : "rgba(136, 204, 255, 0.65)";
+  context.lineWidth = Math.max(1.4, viewWidth * 0.0022);
+  context.setLineDash([Math.max(4, viewWidth * 0.006), Math.max(4, viewWidth * 0.006)]);
+  context.beginPath();
+  context.arc(center.x, center.y, Math.max(baseR * 0.85, shrinkR), 0, Math.PI * 2);
+  context.stroke();
+  context.setLineDash([]);
+
+  // Clear "PULSE!" callout when in sync window
+  if (inWin) {
+    const label = activeInputMode === "touch" ? "TAP PULSE!" : "PRESS P!";
+    const fontSize = Math.max(10, Math.round(viewWidth * 0.013));
+    context.font = `800 ${fontSize}px "Trebuchet MS", "Segoe UI", sans-serif`;
+    context.textAlign = "center";
+    context.textBaseline = "bottom";
+    context.fillStyle = "#e8fffb";
+    context.fillText(label, center.x, center.y - baseR - 6);
+  }
+
+  context.restore();
+}
+
+function drawFinalUnlockAnimation(time) {
+  const levelConfig = getCurrentLevelConfig();
+  if (gameState.phase !== "transition_success" || !levelConfig.hasRhythmSequence) {
+    return;
+  }
+
+  const total = Math.max(0.5, levelConfig.rhythmCycleSeconds ? 1.35 : 1.35);
+  const progress = Math.max(0, Math.min(1, 1 - gameState.successTransitionTimer / total));
+  const cx = viewWidth * 0.5;
+  const cy = viewHeight * 0.45;
+  const maxR = viewWidth * 0.48;
+
+  context.save();
+  context.globalCompositeOperation = "screen";
+
+  // Converging harmonic energy beams from locked coils to array core
+  const requiredCoils = gameState.solenoids.filter((coil) => levelConfig.requiredCoilIds.includes(coil.id));
+  for (const coil of requiredCoils) {
+    const m = getSolenoidScreenMetrics(coil);
+    const beamAlpha = Math.sin(progress * Math.PI) * 0.92;
+    context.strokeStyle = `rgba(162, 255, 232, ${beamAlpha * 0.55})`;
+    context.lineWidth = Math.max(5, viewWidth * 0.011);
+    context.beginPath();
+    context.moveTo(m.x, m.y);
+    context.lineTo(cx, cy);
+    context.stroke();
+
+    context.strokeStyle = `rgba(242, 255, 252, ${beamAlpha})`;
+    context.lineWidth = Math.max(1.8, viewWidth * 0.003);
+    context.beginPath();
+    context.moveTo(m.x, m.y);
+    context.lineTo(cx, cy);
+    context.stroke();
+  }
+
+  // Central bloom & dual expanding pin-lock unlock shockwaves
+  const bloomR = maxR * (0.2 + progress * 0.8);
+  const bloom = context.createRadialGradient(cx, cy, 2, cx, cy, bloomR);
+  bloom.addColorStop(0, `rgba(232, 255, 250, ${(1 - progress) * 0.85})`);
+  bloom.addColorStop(0.4, `rgba(108, 248, 227, ${(1 - progress) * 0.45})`);
+  bloom.addColorStop(1, "rgba(0, 0, 0, 0)");
+  context.fillStyle = bloom;
+  context.beginPath();
+  context.arc(cx, cy, bloomR, 0, Math.PI * 2);
+  context.fill();
+
+  for (let w = 0; w < 2; w += 1) {
+    const waveP = Math.max(0, Math.min(1, progress * 1.25 - w * 0.2));
+    const waveR = viewWidth * (0.04 + waveP * 0.52);
+    const waveAlpha = (1 - waveP) * 0.95;
+    context.strokeStyle = w === 0 ? `rgba(238, 255, 252, ${waveAlpha})` : `rgba(116, 248, 227, ${waveAlpha * 0.75})`;
+    context.lineWidth = Math.max(2, viewWidth * 0.0045 * (1 - waveP * 0.5));
+    context.beginPath();
+    context.arc(cx, cy, waveR, 0, Math.PI * 2);
+    context.stroke();
+  }
+
+  // Floating "PIN-LOCK UNLOCKED!" celebration text
+  if (progress > 0.15) {
+    const textAlpha = Math.min(1, (progress - 0.15) * 3) * Math.min(1, (1 - progress) * 3 + 0.35);
+    const fontSize = Math.max(16, Math.round(viewWidth * 0.028));
+    context.globalAlpha = textAlpha;
+    context.font = `800 ${fontSize}px "Trebuchet MS", "Segoe UI", sans-serif`;
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillStyle = "#e8fffb";
+    context.fillText("PIN-LOCK UNLOCKED!", cx, cy - Math.sin(time * 4) * 2);
+  }
+
+  context.restore();
+}
+
 const MAX_PHYSICS_STEP = 1 / 120;
 
 function stepGameplaySimulation(deltaSeconds) {
@@ -4534,6 +4865,7 @@ function stepGameplaySimulation(deltaSeconds) {
     const step = Math.min(MAX_PHYSICS_STEP, remaining);
     remaining -= step;
     updateCurrentCycle(step);
+    updateRhythmSequence(step);
     updatePlayer(step);
     updateBarriers(step);
     updateSolenoids(step);
@@ -4562,13 +4894,14 @@ function animate(timestamp) {
     }
   } else if (gameState.phase === "transition_success") {
     updateCurrentCycle(deltaSeconds);
+    updateRhythmSequence(deltaSeconds);
     updateBarriers(deltaSeconds);
     updateSolenoids(deltaSeconds);
     gameState.successTransitionTimer = Math.max(0, gameState.successTransitionTimer - deltaSeconds);
     if (gameState.successTransitionTimer <= 0) {
       const msg = gameState.currentLevel === 1
         ? "Level 1 pin-lock unlocked! All 4 coils stabilized before the tides turned."
-        : "Level 2 pin-lock unlocked! You held the solenoid array steady against the EBB and FLOOD tides.";
+        : "You mastered the rhythmic pin-lock sequence, tamed EBB/FLOOD currents, and stabilized the Coral Solenoid!";
       showResultScreen("success", msg);
     }
   }
@@ -4580,7 +4913,9 @@ function animate(timestamp) {
   drawCalcifyingBarriers(gameState.elapsedSeconds);
   drawSolenoids(gameState.elapsedSeconds);
   drawPlayer(gameState.elapsedSeconds);
+  drawRhythmPulseRing(gameState.elapsedSeconds);
   drawPressureEffectsOverlay(gameState.elapsedSeconds);
+  drawFinalUnlockAnimation(gameState.elapsedSeconds);
   if (gameState.phase === "playing" || gameState.phase === "transition_success") {
     drawInteractionPrompt(gameState.elapsedSeconds);
     drawCurrentShiftWarningBanner(gameState.elapsedSeconds);

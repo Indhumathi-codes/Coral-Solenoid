@@ -14,11 +14,13 @@
       </header>
 
       <section id="hud" aria-label="Game status">
+        <p>Level: <span id="level">1</span></p>
         <p>Score: <span id="score">0</span></p>
+        <p>Time: <span id="timer">01:00</span></p>
         <p>Lives: <span id="lives">3</span></p>
       </section>
 
-      <section id="tutorial-panel" aria-label="Level 1 tutorial and pin-lock objective">
+      <section id="tutorial-panel" aria-label="Level objective and tutorial">
         <div class="tutorial-header">
           <div class="tutorial-title-group">
             <span id="tutorial-step-badge" class="tutorial-badge">LEVEL 1 · STEP 1 / 3</span>
@@ -38,12 +40,11 @@
         </p>
 
         <div class="tutorial-footer">
-          <div class="tutorial-steps" aria-label="Tutorial steps">
+          <div class="tutorial-steps" aria-label="Level steps">
             <span class="tutorial-step-pill is-active" data-step="1">1. Move</span>
-            <span class="tutorial-step-pill" data-step="2">2. Engage A–D</span>
+            <span class="tutorial-step-pill" data-step="2">2. Engage Coils</span>
             <span class="tutorial-step-pill" data-step="3">3. Pulse (P)</span>
           </div>
-          <button type="button" id="replay-level-button" class="tutorial-reset-btn" hidden>Replay Level 1</button>
         </div>
       </section>
 
@@ -81,10 +82,11 @@
       </section>
     </main>
 
-    <section id="story-intro" class="story-overlay" role="dialog" aria-modal="true" aria-labelledby="story-title">
-      <div class="story-card">
+    <section id="story-intro" class="story-overlay" role="dialog" aria-modal="true" aria-labelledby="home-title">
+      <div class="story-card home-card">
         <p class="story-kicker">SECTOR G1158 &middot; BIOLUMINESCENT REEF SHELVES</p>
-        <h2 id="story-title">Stabilize the Solenoid Network</h2>
+        <h2 id="home-title" class="home-title">CORAL SOLENOID</h2>
+        <p class="story-subtitle">Submerged Electromagnetic Reef Defense</p>
         <p class="story-lead">
           Deep along the bioluminescent reef shelves, a submerged network of electromagnetic solenoid coils keeps the living coral currents in balance.
         </p>
@@ -92,15 +94,15 @@
         <div class="story-briefing">
           <div class="briefing-item">
             <h3>Pin-Lock Objective</h3>
-            <p>Pilot your submersible to coils A, B, C, and D. Engage each solenoid to lock its magnetic pins into alignment and link the array.</p>
+            <p>Pilot your submersible to the target solenoid coils, engage the required combination to lock their magnetic pins, and pulse the linked array before time runs out.</p>
           </div>
           <div class="briefing-item">
             <h3>Reversing Tides</h3>
-            <p>Shifting reversing tides sweep across the reef shelf, threatening to destabilize unlinked nodes and scatter the shelf&rsquo;s charge.</p>
+            <p>Shifting reversing tides sweep across the reef shelves, threatening to drain the countdown timer and destabilize misconfigured circuits.</p>
           </div>
           <div class="briefing-item">
             <h3>Your Mission</h3>
-            <p>Engage the solenoid coils to weave live magnetic field connections, then fire electrical pulses through the network to hold the reef steady.</p>
+            <p>Align the correct coil combination, trigger an electrical pulse with <strong>P</strong> or <strong>PULSE</strong>, and avoid incorrect pulses that cost lives.</p>
           </div>
         </div>
 
@@ -110,7 +112,42 @@
           <strong>Pulse Network:</strong> P (or F / Enter) or PULSE
         </p>
 
-        <button type="button" id="start-game-button">Start Game</button>
+        <button type="button" id="start-game-button">START GAME</button>
+      </div>
+    </section>
+
+    <section id="result-overlay" class="story-overlay result-overlay" role="dialog" aria-modal="true" aria-labelledby="result-title" hidden>
+      <div class="story-card result-card">
+        <div class="result-emblem" aria-hidden="true">
+          <span class="result-ring result-ring-outer"></span>
+          <span class="result-ring result-ring-inner"></span>
+          <span class="result-core"></span>
+        </div>
+        <p id="result-kicker" class="story-kicker">LEVEL 1 &middot; PIN-LOCK UNLOCKED</p>
+        <h2 id="result-title">SUCCESS</h2>
+        <p id="result-message" class="story-lead">
+          Magnetic pins locked and energized across the reef shelf!
+        </p>
+
+        <div class="result-stats">
+          <div class="result-stat">
+            <span class="result-stat-label">Score</span>
+            <strong id="result-score" class="result-stat-value">0</strong>
+          </div>
+          <div class="result-stat">
+            <span class="result-stat-label">Remaining Time</span>
+            <strong id="result-time" class="result-stat-value">00:00</strong>
+          </div>
+          <div class="result-stat">
+            <span class="result-stat-label">Lives</span>
+            <strong id="result-lives" class="result-stat-value">3</strong>
+          </div>
+        </div>
+
+        <div class="result-actions">
+          <button type="button" id="retry-button" class="result-btn result-btn-secondary">RETRY</button>
+          <button type="button" id="next-level-button" class="result-btn result-btn-primary">NEXT LEVEL</button>
+        </div>
       </div>
     </section>
   </body>
